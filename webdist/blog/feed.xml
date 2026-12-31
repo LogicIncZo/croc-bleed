@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>croc-bleed blog</title>
+    <link>https://send.cashlessconsumer.in/blog/</link>
+    <description>Field notes from a clean-room croc in pure Blood.</description>
+    <language>en</language>
+    <item>
+      <title>Introducing croc-bleed: a croc written in Blood</title>
+      <link>https://send.cashlessconsumer.in/blog/hello-croc-bleed/</link>
+      <guid isPermaLink="true">https://send.cashlessconsumer.in/blog/hello-croc-bleed/</guid>
+      <pubDate>Thu, 31 Dec 2026 00:00:00 +0000</pubDate>
+      <description>A clean-room implementation of the croc v11 file-transfer protocol, written end to end in Blood — relay, CLI, and web client server, verified byte-for-byte against the official binary.</description>
+    </item>
+    <item>
+      <title>Hosting croc-bleed: a lean stack</title>
+      <link>https://send.cashlessconsumer.in/blog/hosting-croc-bleed/</link>
+      <guid isPermaLink="true">https://send.cashlessconsumer.in/blog/hosting-croc-bleed/</guid>
+      <pubDate>Thu, 31 Dec 2026 00:00:00 +0000</pubDate>
+      <description>What it actually takes to run croc-bleed — two tiny Blood processes, a minimal TLS edge, and modest hardware requirements. No personal infrastructure details, just the numbers.</description>
+    </item>
+    <item>
+      <title>How croc-bleed speaks croc</title>
+      <link>https://send.cashlessconsumer.in/blog/how-croc-bleed-speaks-croc/</link>
+      <guid isPermaLink="true">https://send.cashlessconsumer.in/blog/how-croc-bleed-speaks-croc/</guid>
+      <pubDate>Thu, 31 Dec 2026 00:00:00 +0000</pubDate>
+      <description>The wire format, the two SPAKE2 layers, the chunk flow, and the web bridge — a tour of what it takes to be a croc peer.</description>
+    </item>
+  </channel>
+</rss>

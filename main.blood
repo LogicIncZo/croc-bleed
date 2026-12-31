@@ -7,11 +7,15 @@ const USAGE: str = "croc-bleed 0.1.0
 
 Usage:
   croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]
+  croc-bleed web [--bind HOST:PORT] [--public HOST[:PORT]] [--relays HOST[:PORT],...]
+                 [--ports LIST] [--pass PASS] [--dist DIR]
+                 [--relay-host HOST] [--relay-port PORT]
   croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] <file>...
   croc-bleed receive [--relay HOST:PORT] [--pass PASS] <code>
 
 Defaults: relay 1.getcroc.com:9009, pass pass123, bind 127.0.0.1, port 9009,
-data ports 9010,9011,9012,9013.
+data ports 9010,9011,9012,9013. Web: bind 127.0.0.1:9014, public localhost:5173,
+relay 127.0.0.1:9009, ports 9009,9010,9011,9012,9013, dist webdist.
 "
 
 priv fn say(text: str) needs { std.sys.Stdio } fails { TransferError } {
@@ -53,6 +57,8 @@ priv fn dispatch(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Fs, std.sy
     let cmd = args[0]
     if cmd == "relay" {
         run_relay(args)?
+    } else if cmd == "web" {
+        run_web(args)?
     } else if cmd == "send" {
         run_send(args)?
     } else if cmd == "receive" || cmd == "recv" {
@@ -131,6 +137,219 @@ priv fn run_relay(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Net, std.
     std.sys.Stdio.eprintln("croc-bleed relay on $bind:$control_port")
     Relay.serve(bind, control_port, data_ports, relay_pass) catch {
         std.sys.IoError { .. } => fail TransferError.Io,
+    }
+}
+
+priv fn run_web(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { TransferError } {
+    let bind_host = "127.0.0.1"
+    let bind_port: u16 = 9014
+    let bind_explicit = false
+    let public_host = "localhost"
+    let public_port: u16 = 5173
+    let public_explicit = false
+    let relays_raw: Option<str> = .None
+    let relay_host = "127.0.0.1"
+    let relay_port: u16 = 9009
+    let relay_pass = DEFAULT_PASS
+    let dist = "webdist"
+    let ports: Vec<u16> = Vec.with_capacity(5)
+    ports.push(9009)
+    ports.push(9010)
+    ports.push(9011)
+    ports.push(9012)
+    ports.push(9013)
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--bind" || a.starts_with("--bind=") {
+            let val: str = ""
+            if a == "--bind" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                val = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--bind=") else {
+                    fail TransferError.Usage
+                }
+                val = v
+                i += 1
+            }
+            let .Some((h, p)) = Web.parse_authority(val, 9014) else {
+                fail TransferError.Usage
+            }
+            bind_host = h
+            bind_port = p
+            bind_explicit = true
+        } else if a == "--public" || a.starts_with("--public=") {
+            let val: str = ""
+            if a == "--public" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                val = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--public=") else {
+                    fail TransferError.Usage
+                }
+                val = v
+                i += 1
+            }
+            let .Some((h, p)) = Web.parse_authority(val, 0) else {
+                fail TransferError.Usage
+            }
+            if h.len() == 0 {
+                fail TransferError.Usage
+            }
+            public_host = h
+            public_port = p
+            public_explicit = true
+        } else if a == "--relays" || a.starts_with("--relays=") {
+            let val: str = ""
+            if a == "--relays" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                val = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--relays=") else {
+                    fail TransferError.Usage
+                }
+                val = v
+                i += 1
+            }
+            relays_raw = .Some(val)
+        } else if a == "--ports" || a.starts_with("--ports=") {
+            let val: str = ""
+            if a == "--ports" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                val = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--ports=") else {
+                    fail TransferError.Usage
+                }
+                val = v
+                i += 1
+            }
+            let parsed_ports = parse_data_ports(val)
+            if parsed_ports.len() == 0 {
+                fail TransferError.Usage
+            }
+            ports = parsed_ports
+        } else if a == "--pass" || a.starts_with("--pass=") {
+            if a == "--pass" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                relay_pass = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--pass=") else {
+                    fail TransferError.Usage
+                }
+                relay_pass = v
+                i += 1
+            }
+        } else if a == "--dist" || a.starts_with("--dist=") {
+            if a == "--dist" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                dist = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--dist=") else {
+                    fail TransferError.Usage
+                }
+                dist = v
+                i += 1
+            }
+        } else if a == "--relay-host" || a.starts_with("--relay-host=") {
+            if a == "--relay-host" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                relay_host = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--relay-host=") else {
+                    fail TransferError.Usage
+                }
+                relay_host = v
+                i += 1
+            }
+        } else if a == "--relay-port" || a.starts_with("--relay-port=") {
+            let val: str = ""
+            if a == "--relay-port" {
+                if i + 1 >= args.len() {
+                    fail TransferError.Usage
+                }
+                val = args[i + 1].clone()
+                i += 2
+            } else {
+                let .Some(v) = flag_eq(a, "--relay-port=") else {
+                    fail TransferError.Usage
+                }
+                val = v
+                i += 1
+            }
+            let .Some(p) = parse_u16(val) else {
+                fail TransferError.Usage
+            }
+            if p == 0 {
+                fail TransferError.Usage
+            }
+            relay_port = p
+        } else {
+            fail TransferError.Usage
+        }
+    }
+    if relay_host.len() == 0 {
+        fail TransferError.Usage
+    }
+    if !bind_explicit && public_explicit && Web.is_local_host(public_host) {
+        bind_host = public_host.clone()
+        if public_port != 0 {
+            bind_port = public_port
+        }
+    }
+    let relays: Vec<str> = if relays_raw is .Some(raw) {
+        let .Some(list) = Web.normalize_relays(raw, relay_port) else {
+            fail TransferError.Usage
+        }
+        list
+    } else {
+        let one: Vec<str> = Vec.new()
+        one.push(Web.format_address(relay_host, relay_port))
+        one
+    }
+    let listening = std.text.with_capacity(bind_host.len() + 16)
+    listening.push("http://")
+    listening.push(bind_host)
+    listening.push(":")
+    listening.push_u64(bind_port.to_u64())
+    listening.push("/")
+    std.sys.Stdio.eprintln("croc-bleed web on $listening (dist $dist)")
+    let opts = WebOptions {
+        bind_host: bind_host,
+        bind_port: bind_port,
+        public_host: public_host,
+        public_port: public_port,
+        relays: relays,
+        relay_host: relay_host,
+        relay_port: relay_port,
+        ports: ports,
+        password: relay_pass,
+        dist: dist,
+    }
+    Web.serve(opts) catch {
+        std.sys.IoError { kind: _, path: _ } => fail TransferError.Io,
     }
 }
 

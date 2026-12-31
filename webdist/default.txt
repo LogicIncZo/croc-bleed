@@ -1,0 +1,14 @@
+croc-bleed — clean-room croc in pure Blood
+============================================
+
+Send and receive files end-to-end encrypted in the browser:
+  https://send.cashlessconsumer.in/
+
+Source and native Blood CLI/relay/web server:
+  https://github.com/LogicIncZo/croc-bleed
+
+Blog:
+  https://send.cashlessconsumer.in/blog/
+
+The original croc project (whose protocol this implements) lives at
+https://getcroc.com/ and https://github.com/schollz/croc

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="croc-bleed — clean-room croc in pure Blood">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#121821"/>
+      <stop offset="1" stop-color="#07090C"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#F2415A"/>
+      <stop offset="1" stop-color="#B3122B"/>
+    </linearGradient>
+    <pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.6" fill="#F5F0E6" fill-opacity="0.07"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#dots)"/>
+  <rect x="40" y="40" width="1120" height="550" rx="34" fill="none" stroke="#D7263D" stroke-opacity="0.35" stroke-width="2"/>
+
+  <g transform="translate(86 128) scale(0.78)">
+    <rect x="16" y="16" width="480" height="480" rx="108" fill="#0B0E11"/>
+    <rect x="16" y="16" width="480" height="480" rx="108" fill="none" stroke="#D7263D" stroke-opacity="0.5" stroke-width="6"/>
+    <path d="M64 236 L120 196 L192 172 L228 132 L276 160 L446 204 Q478 212 478 234 L478 246 L92 262 Z" fill="#F5F0E6"/>
+    <circle cx="246" cy="176" r="15" fill="#0B0E11"/>
+    <circle cx="251" cy="172" r="4.5" fill="#D7263D"/>
+    <path d="M188 246 L204 280 L220 246 L236 280 L252 246 L268 280 L284 246 L300 280 L316 246 L332 280 L348 246 L364 280 L380 246 L396 280 L412 248 Z" fill="#F5F0E6"/>
+    <path d="M110 300 Q150 344 230 348 L356 348 Q428 344 456 312 L444 298 L150 288 Z" fill="#1F9E8E"/>
+    <path d="M300 330 C 286 360 274 382 274 404 A 34 34 0 0 0 342 404 C 342 382 330 360 314 330 Z" fill="url(#drop)"/>
+    <path d="M288 406 A 12 12 0 0 1 300 394" fill="none" stroke="#F5F0E6" stroke-opacity="0.8" stroke-width="6" stroke-linecap="round"/>
+  </g>
+
+  <text x="520" y="292" font-family="'DejaVu Sans Mono', monospace" font-weight="700" font-size="98" letter-spacing="-3">
+    <tspan fill="#F5F0E6">croc</tspan><tspan fill="#D7263D">-bleed</tspan>
+  </text>
+  <text x="526" y="352" font-family="'DejaVu Sans Mono', monospace" font-weight="400" font-size="26" letter-spacing="1.5" fill="#8A94A6">clean-room croc in pure Blood</text>
+  <text x="526" y="424" font-family="'DejaVu Sans Mono', monospace" font-size="21" fill="#F5F0E6" fill-opacity="0.82">relay · send · receive · web — one Blood binary</text>
+  <text x="526" y="466" font-family="'DejaVu Sans Mono', monospace" font-size="21" fill="#1F9E8E">github.com/LogicIncZo/croc-bleed</text>
+  <text x="526" y="508" font-family="'DejaVu Sans Mono', monospace" font-size="21" fill="#D7263D">send.cashlessconsumer.in</text>
+</svg>

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How croc-bleed speaks croc — croc-bleed blog</title>
+  <meta name="description" content="The wire format, the two SPAKE2 layers, the chunk flow, and the web bridge — a tour of what it takes to be a croc peer.">
+  <meta property="og:title" content="How croc-bleed speaks croc — croc-bleed blog">
+  <meta property="og:description" content="The wire format, the two SPAKE2 layers, the chunk flow, and the web bridge — a tour of what it takes to be a croc peer.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://send.cashlessconsumer.in/blog/how-croc-bleed-speaks-croc/">
+  <meta property="og:image" content="https://send.cashlessconsumer.in/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+  <link rel="alternate" type="application/rss+xml" title="croc-bleed blog" href="/blog/feed.xml">
+  <link rel="canonical" href="https://send.cashlessconsumer.in/blog/how-croc-bleed-speaks-croc/">
+  <style>
+:root {
+  --ink: #0b0e11; --panel: #121821; --panel-2: #0e1319;
+  --bone: #f5f0e6; --crimson: #d7263d; --green: #1f9e8e; --slate: #8a94a6;
+  --line: rgba(245, 240, 230, 0.14);
+  --mono: "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--ink); }
+body {
+  margin: 0; color: var(--bone); background:
+    radial-gradient(1200px 600px at 80% -10%, rgba(215, 38, 61, 0.10), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(31, 158, 142, 0.08), transparent 60%),
+    var(--ink);
+  font-family: var(--sans); line-height: 1.65; -webkit-font-smoothing: antialiased;
+}
+a { color: var(--bone); text-decoration-color: rgba(215, 38, 61, 0.6); text-underline-offset: 3px; }
+a:hover { color: #fff; text-decoration-color: var(--crimson); }
+.wrap { max-width: 820px; margin: 0 auto; padding: 0 24px; }
+header.site { border-bottom: 1px solid var(--line); background: rgba(11, 14, 17, 0.88); position: sticky; top: 0; backdrop-filter: blur(10px); z-index: 5; }
+header.site .bar { display: flex; align-items: center; gap: 14px; padding: 14px 24px; max-width: 1000px; margin: 0 auto; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--mono); font-weight: 700; font-size: 1.1rem; letter-spacing: -0.02em; }
+.brand img { width: 34px; height: 34px; border-radius: 8px; }
+.brand .bleed { color: var(--crimson); }
+nav.top { margin-left: auto; display: flex; flex-wrap: wrap; gap: 18px; font-family: var(--mono); font-size: 0.82rem; }
+nav.top a { text-decoration: none; color: var(--slate); }
+nav.top a:hover, nav.top a.active { color: var(--bone); }
+.kicker { font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; color: var(--crimson); }
+.hero { padding: 60px 0 26px; }
+.hero h1 { font-size: clamp(2rem, 5.2vw, 3.1rem); line-height: 1.08; letter-spacing: -0.03em; margin: 12px 0 14px; }
+.hero p.lede { color: var(--slate); font-size: 1.1rem; max-width: 64ch; margin: 0; }
+.post-list { list-style: none; padding: 0; margin: 28px 0 60px; display: grid; gap: 18px; }
+.post-card { display: block; padding: 22px 24px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, rgba(18, 24, 33, 0.85), rgba(14, 19, 25, 0.7)); text-decoration: none; transition: border-color .15s ease; }
+.post-card:hover { border-color: rgba(215, 38, 61, 0.55); }
+.post-card h2 { margin: 8px 0 8px; font-size: 1.35rem; letter-spacing: -0.015em; }
+.post-card p { margin: 0; color: var(--slate); }
+.post-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-family: var(--mono); font-size: 0.76rem; color: var(--slate); }
+.post-meta .tag { color: var(--green); }
+article.post { padding: 46px 0 30px; }
+article.post h1 { font-size: clamp(2rem, 5vw, 2.8rem); line-height: 1.1; letter-spacing: -0.03em; margin: 12px 0 14px; }
+article.post .lede { color: var(--slate); font-size: 1.1rem; margin: 0 0 30px; }
+article.post h2 { font-size: 1.45rem; margin: 38px 0 12px; letter-spacing: -0.015em; }
+article.post h3 { font-size: 1.12rem; margin: 26px 0 8px; }
+article.post p { margin: 0 0 16px; }
+article.post ul, article.post ol { margin: 0 0 18px; padding-left: 24px; }
+article.post li { margin: 6px 0; }
+article.post li::marker { color: var(--crimson); }
+article.post blockquote { margin: 20px 0; padding: 12px 18px; border-left: 3px solid var(--green); background: rgba(31, 158, 142, 0.08); color: var(--bone); border-radius: 0 10px 10px 0; }
+article.post blockquote p { margin: 0; }
+article.post code { font-family: var(--mono); font-size: 0.88em; background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+article.post pre { margin: 18px 0 22px; padding: 16px 18px; overflow-x: auto; background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; line-height: 1.5; }
+article.post pre code { background: none; border: 0; padding: 0; font-size: 0.83rem; }
+article.post strong { color: #fff; }
+article.post hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+.post-footer { margin: 34px 0 70px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); color: var(--slate); font-size: 0.95rem; }
+.post-footer a { color: var(--bone); }
+footer.site { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--slate); font-family: var(--mono); font-size: 0.78rem; }
+footer.site .row { display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: space-between; }
+footer.site a { color: var(--slate); }
+.back { font-family: var(--mono); font-size: 0.8rem; margin: 26px 0 0; }
+@media (max-width: 640px) { .hero { padding-top: 36px; } nav.top { gap: 12px; } header.site .bar { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="/"><img src="/brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span></a>
+      <nav class="top"><a href="/">Transfer</a><a href="/blog/" class="active">Blog</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a><a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a></nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <article class="post">
+      <div class="post-meta"><span>2026-12-31</span><span>·</span><span>4 min read</span> <span>·</span><span class="tag">protocol</span></div>
+      <h1>How croc-bleed speaks croc</h1>
+      <p class="lede">The wire format, the two SPAKE2 layers, the chunk flow, and the web bridge — a tour of what it takes to be a croc peer.</p>
+      <p>croc&#x27;s protocol is a small stack that does a lot with a little. croc-bleed implements the v11.7.5 subset where both peers advertise no optional features. Here is what that entails.</p>
+<h2>Frames and messages</h2>
+<p>Every TCP payload — relay control, relay data, or peer control — is framed the same way:</p>
+<pre><code>&quot;croc&quot; (4 bytes) + uint32 little-endian length + payload</code></pre>
+<p>The payload cap is 64 MiB. Keepalives are framed payloads containing a single <code>0x01</code> byte, which every connection silently skips. After a relay pairs two peers, it stops parsing and pipes bytes verbatim.</p>
+<p>Control messages are JSON with <code>t</code>, <code>v</code>, <code>m</code>, <code>b</code>, <code>b2</code>, <code>n</code>, <code>f</code> fields (<code>b</code>/<code>b2</code> base64). Every control message is raw-DEFLATE compressed — even unencrypted ones — and, once the peer traffic key exists, encrypted with AES-256-GCM as <code>nonce(12) || ciphertext || tag(16)</code> with no AAD.</p>
+<h2>Two SPAKE2 layers</h2>
+<ol>
+<li><strong>Relay handshake — SIEC255 SPAKE2.</strong> Client and relay run SPAKE2 over the SIEC255 curve with the</li>
+<li>fixed weak password <code>[1,2,3]</code>. The client generates an 8-byte salt; both derive</li>
+<li><code>strongKey = SHA256(pw ‖ Xu‖Xv‖Yu‖Yv‖Zu‖Zv)</code>, then <code>PBKDF2-HMAC-SHA256(strongKey, salt, 100, 32)</code>.</li>
+<li>Password, room, banner and status are AES-GCM frames. The relay&#x27;s banner is the comma-joined list</li>
+<li>of data ports; the relay also reports the peer address it saw.</li>
+<li><strong>Peer handshake — P-384 SPAKE2 v2.</strong> The receiver initiates. Both sides build identity-bound</li>
+<li>transcripts (purpose <code>peer-transfer</code>, the room, and ordered role labels <code>receiver</code>/<code>sender</code>).</li>
+<li>The sender picks a 32-byte salt. From the SPAKE2 session key and a framed transcript, HKDF-SHA256</li>
+<li>derives a 96-byte block: traffic key, confirm-A key, confirm-B key. HMAC-SHA256 over the</li>
+<li>transcript confirms each side before any file metadata moves.</li>
+</ol>
+<p>Blood&#x27;s standard library has X25519, hashes, AEADs and KDFs, but not the curve arithmetic these two curves need. croc-bleed therefore ships a compact big-integer implementation (<code>bigint.blood</code>), short-Weierstrass point arithmetic for P-384 and SIEC255 (<code>ec.blood</code>), and the SPAKE2 state machine with the exact fixed points and JSON field names (<code>spake2.blood</code>). They are tested against deterministic vectors generated from the Go <code>pake/v3.2.2</code> package.</p>
+<h2>Moving the file</h2>
+<p>After the handshake the receiver opens the data rooms <code>&lt;room&gt;-0</code>, <code>&lt;room&gt;-1</code>, … one per port in the relay banner, then the peers confirm the channel with <code>externalip</code>. The sender offers a <code>fileinfo</code> message containing <code>SenderInfo</code>: a list of <code>FileInfo</code> entries with name, size, and an XXH64 of the file, base64-encoded. For each file the receiver replies <code>recipientready</code>, then the sender streams chunks:</p>
+<pre><code>uint64 LE absolute offset || up to 32768 bytes of file data</code></pre>
+<p>Each chunk is optionally raw-DEFLATEd, sealed with AES-256-GCM under the peer traffic key (fresh 12-byte nonce), and written as a croc frame on any data connection. Chunks are position-tagged, so they may arrive out of order or on different sockets. croc-bleed sends uncompressed chunks (<code>NoCompress: true</code>) for simplicity and accepts compressed ones from official peers. When all bytes land, the receiver checks the XXH64 hash, sends <code>close-sender</code>, and the sender answers <code>close-recipient</code>. After the last file both sides exchange <code>finished</code>.</p>
+<h2>The web bridge</h2>
+<p>Browsers cannot open raw TCP sockets, so the official web client talks to a <code>/ws</code> WebSocket on the same origin as the page. That endpoint is deliberately dumb: it dials the relay&#x27;s control or data port and copies bytes in both directions. Client-to-server WebSocket binary messages carry croc frames; server-to-client, each TCP read of up to 64 KiB becomes one binary message. The browser reassembles frames from the byte stream.</p>
+<p>croc-bleed&#x27;s <code>web.blood</code> implements this bridge with a single Poll loop: HTTP/1.1 parsing, static files with SPA fallback, <code>/config.js</code>, <code>/healthz</code>, the RFC6455 handshake and framing, ping/pong, fragmentation, port and address allowlists, and Origin checks.</p>
+<h2>Post-quantum: not yet</h2>
+<p>croc-bleed does <strong>not support post-quantum key exchange yet</strong>. Its peer handshake is classical SPAKE2 v2 over P-384; it does not advertise <code>pake-pq-v3</code> and cannot speak <code>pqpake</code>. Official peers with <code>--pake auto</code> downgrade safely to SPAKE2 when talking to croc-bleed, but a peer forced to <code>--pake pq</code> will not interoperate. The official browser client&#x27;s experimental PQ toggle only works between two browser peers running the official client — the Blood CLI is classical-only for now.</p>
+<h2>Compatibility traps worth knowing</h2>
+<ul>
+<li>The relay handshake has the <strong>client</strong> generate the salt.</li>
+<li><code>pake-confirm</code> is sent <strong>unencrypted</strong> (still raw-DEFLATE framed) by official v11.7.5 peers.</li>
+<li>Keepalives are framed <code>0x01</code> payloads, not raw bytes.</li>
+<li>Official receivers run a local-IP probe (<code>pake1</code>/<code>pake2</code>, then encrypted <code>ips?</code>) before the normal</li>
+<li>handshake; a sender must answer it or the receiver stalls.</li>
+<li>A relay must drain readable data on hangup before closing, or a peer&#x27;s final frame can be lost.</li>
+</ul>
+            <div class="post-footer">
+        <p style="margin:0 0 8px">croc-bleed is a clean-room implementation of the croc v11 wire protocol written in <a href="https://github.com/anomalyco/blood">Blood</a>. The original croc — the software behind <a href="https://getcroc.com/">getcroc.com</a> — is by Zack Scholl; its <a href="https://getcroc.com/blog/">blog</a> and <a href="https://github.com/schollz/croc">source</a> are the reference for the protocol.</p>
+        <p class="back" style="margin:0"><a href="/blog/">← All posts</a> · <a href="/">Open croc-bleed</a> · <a href="https://github.com/LogicIncZo/croc-bleed">Source on GitHub</a></p>
+      </div>
+    </article>
+  </main>
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
+    </div>
+  </footer>
+</body>
+</html>

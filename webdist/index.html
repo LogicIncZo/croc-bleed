@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>croc-bleed — send files, end-to-end encrypted, in pure Blood</title>
+  <meta name="description" content="croc-bleed is a clean-room implementation of the croc end-to-end encrypted file transfer protocol, written entirely in Blood. Send files between browsers with a three-word code.">
+  <meta property="og:title" content="croc-bleed — send files, end-to-end encrypted">
+  <meta property="og:description" content="A clean-room croc in pure Blood. Browser and CLI file transfer with PAKE encryption and no accounts.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://send.cashlessconsumer.in/">
+  <meta property="og:image" content="https://send.cashlessconsumer.in/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+  <link rel="alternate" type="application/rss+xml" title="croc-bleed blog" href="/blog/feed.xml">
+  <script>
+    // Shared receive links may point at /?code=... — hand them to the official client at /app/.
+    (function () {
+      var p = new URLSearchParams(location.search);
+      if (p.has("code") || p.has("relay") || p.has("pake")) {
+        location.replace("/app/" + location.search + location.hash);
+      }
+    })();
+  </script>
+  <style>
+    :root {
+      --ink: #0b0e11; --panel: #121821; --panel-2: #0e1319;
+      --bone: #f5f0e6; --crimson: #d7263d; --green: #1f9e8e; --slate: #8a94a6;
+      --line: rgba(245, 240, 230, 0.14);
+      --mono: "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--ink); }
+    body {
+      margin: 0; color: var(--bone);
+      background:
+        radial-gradient(1100px 620px at 82% -12%, rgba(215, 38, 61, 0.16), transparent 62%),
+        radial-gradient(900px 520px at -8% 108%, rgba(31, 158, 142, 0.12), transparent 62%),
+        var(--ink);
+      font-family: var(--sans); line-height: 1.65; -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--bone); text-decoration-color: rgba(215, 38, 61, 0.6); text-underline-offset: 3px; }
+    a:hover { color: #fff; text-decoration-color: var(--crimson); }
+    .wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+    header.site { border-bottom: 1px solid var(--line); background: rgba(11, 14, 17, 0.86); position: sticky; top: 0; backdrop-filter: blur(10px); z-index: 5; }
+    header.site .bar { display: flex; align-items: center; gap: 14px; padding: 14px 24px; max-width: 1060px; margin: 0 auto; }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--mono); font-weight: 700; font-size: 1.1rem; letter-spacing: -0.02em; }
+    .brand img { width: 34px; height: 34px; border-radius: 8px; }
+    .brand .bleed { color: var(--crimson); }
+    nav.top { margin-left: auto; display: flex; flex-wrap: wrap; gap: 18px; font-family: var(--mono); font-size: 0.82rem; }
+    nav.top a { text-decoration: none; color: var(--slate); }
+    nav.top a:hover { color: var(--bone); }
+    .hero { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 46px; align-items: center; padding: 64px 0 54px; }
+    .kicker { font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; color: var(--crimson); }
+    .hero h1 { font-size: clamp(2.3rem, 5.6vw, 4rem); line-height: 1.02; letter-spacing: -0.04em; margin: 14px 0 18px; }
+    .hero h1 .bleed { color: var(--crimson); }
+    .hero p.lede { color: var(--slate); font-size: 1.12rem; max-width: 54ch; margin: 0 0 26px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 22px; }
+    .btn { display: inline-flex; align-items: center; gap: 9px; padding: 13px 20px; border-radius: 12px; font-family: var(--mono); font-weight: 700; font-size: 0.95rem; text-decoration: none; border: 1px solid var(--bone); }
+    .btn-primary { background: var(--crimson); border-color: var(--crimson); color: #fff; }
+    .btn-primary:hover { background: #ea354d; color: #fff; }
+    .btn-ghost { color: var(--bone); background: transparent; }
+    .btn-ghost:hover { border-color: var(--crimson); color: #fff; }
+    .receive { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; background: rgba(18, 24, 33, 0.72); max-width: 560px; }
+    .receive label { display: block; font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--slate); margin-bottom: 8px; }
+    .receive .row { display: flex; gap: 8px; }
+    .receive input { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; color: var(--bone); padding: 11px 13px; font-family: var(--mono); font-size: 0.95rem; }
+    .receive input:focus { outline: 2px solid var(--crimson); outline-offset: 1px; }
+    .receive button { background: var(--bone); color: var(--ink); border: 1px solid var(--bone); border-radius: 10px; padding: 0 16px; font-family: var(--mono); font-weight: 700; cursor: pointer; }
+    .receive button:hover { background: #fff; }
+    .art { display: flex; justify-content: center; }
+    .art img { width: min(100%, 420px); height: auto; border-radius: 34px; box-shadow: 0 30px 90px rgba(215, 38, 61, 0.16); }
+    .notice { margin: 0 0 18px; padding: 12px 16px; border: 1px solid rgba(215, 38, 61, 0.45); border-radius: 12px; background: rgba(215, 38, 61, 0.08); color: var(--bone); font-size: 0.9rem; }
+    .notice strong { color: var(--crimson); }
+    section.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; padding: 18px 0 26px; }
+    .card { border: 1px solid var(--line); border-radius: 16px; padding: 22px; background: linear-gradient(180deg, rgba(18, 24, 33, 0.85), rgba(14, 19, 25, 0.65)); }
+    .card .num { font-family: var(--mono); color: var(--crimson); font-size: 0.75rem; letter-spacing: 0.12em; }
+    .card h2 { margin: 10px 0 8px; font-size: 1.12rem; letter-spacing: -0.01em; }
+    .card p { margin: 0; color: var(--slate); font-size: 0.94rem; }
+    section.blog-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin: 14px 0 54px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-2); }
+    .blog-strip .label { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--green); }
+    .blog-strip p { margin: 4px 0 0; color: var(--slate); font-size: 0.95rem; }
+    .blog-strip a { font-family: var(--mono); font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
+    footer.site { border-top: 1px solid var(--line); padding: 26px 0 38px; color: var(--slate); font-family: var(--mono); font-size: 0.78rem; }
+    footer.site .row { display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: space-between; }
+    footer.site a { color: var(--slate); }
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; padding-top: 40px; gap: 30px; }
+      .art { order: -1; }
+      .art img { width: 180px; border-radius: 24px; }
+      section.features { grid-template-columns: 1fr; }
+      nav.top { gap: 12px; }
+      header.site .bar { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="/"><img src="/brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span></a>
+      <nav class="top">
+        <a href="/app/">Transfer</a>
+        <a href="/blog/">Blog</a>
+        <a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <div class="kicker">clean-room croc in pure Blood</div>
+        <h1>croc<span class="bleed">-bleed</span></h1>
+        <p class="lede">End-to-end encrypted file transfer between any two browsers — a clean-room implementation of the croc v11 protocol, written from scratch in Blood. No accounts, no uploads to a server, no baggage.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="/app/">Open the transfer app →</a>
+          <a class="btn btn-ghost" href="/blog/">Read the blog</a>
+        </div>
+        <form class="receive" id="receive-form" autocomplete="off">
+          <label for="code">Got a three-word code?</label>
+          <div class="row">
+            <input id="code" name="code" placeholder="word-one-two" spellcheck="false" autocapitalize="none">
+            <button type="submit">Receive</button>
+          </div>
+        </form>
+      </div>
+      <div class="art">
+        <img src="/brand/mark-512.png" alt="croc-bleed mark: a crocodile head with a blood drop">
+      </div>
+    </section>
+
+    <p class="notice"><strong>Note:</strong> croc-bleed currently supports classical SPAKE2 v2 only — post-quantum key exchange (PQC) is not supported yet.</p>
+
+    <section class="features">
+      <article class="card">
+        <div class="num">01 / ENCRYPTED</div>
+        <h2>Keys stay in the browser</h2>
+        <p>SPAKE2 over P-384 binds the three-word code to a key only the two peers know. The relay only ever sees ciphertext. Classical only for now — PQC is not supported yet.</p>
+      </article>
+      <article class="card">
+        <div class="num">02 / COMPATIBLE</div>
+        <h2>Speaks croc v11.7</h2>
+        <p>The same wire protocol as the official croc CLI and web client — verified byte-for-byte in both directions against v11.7.5. No post-quantum handshake yet.</p>
+      </article>
+      <article class="card">
+        <div class="num">03 / BLOOD</div>
+        <h2>One small binary</h2>
+        <p>Relay, command-line client, and web server are written in Blood.<br>No Go engine, no WebAssembly crypto, no C bindings.</p>
+      </article>
+    </section>
+
+    <section class="blog-strip">
+      <div>
+        <div class="label">From the blog</div>
+        <p>How the protocol works, why a croc was rebuilt in Blood, and what it costs to run.</p>
+      </div>
+      <a href="/blog/">Read the croc-bleed blog →</a>
+    </section>
+  </main>
+
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById("receive-form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var code = document.getElementById("code").value.trim();
+      if (code) location.href = "/app/?code=" + encodeURIComponent(code);
+    });
+  </script>
+</body>
+</html>

@@ -8,6 +8,10 @@ or C crypto dependency. All crypto is from `std.crypto` / `std.hash`, except SPA
 elliptic-curve arithmetic implemented in `bigint.blood` + `ec.blood` + `spake2.blood`.
 
 > Blood's crypto is early pre-alpha and unaudited; do not use this for production transfers.
+>
+> **Post-quantum key exchange (PQC) is not supported yet.** croc-bleed implements classical
+> SPAKE2 v2 only — no `pqpake` / ML-KEM, no `pake-pq-v3`. Official peers using `--pake auto`
+> downgrade to SPAKE2; peers forced to `--pake pq` cannot interoperate.
 
 ## What works
 
@@ -21,7 +25,34 @@ elliptic-curve arithmetic implemented in `bigint.blood` + `ec.blood` + `spake2.b
   XXH64 verification, `close-sender` / `close-recipient` / `finished`, zero-length files.
 - Code phrases: 7223-word v11.7.5 wordlist, 3-word / 4-word / legacy parsing, room SHA-256,
   relay selection index.
-- CLI: `relay`, `send`, `receive` with `--relay`, `--pass`, `--code`, `--bind`, `--port`, `--data-ports`.
+- Web server (`croc-bleed web`): serves the official v11.7.5 React/Vite web client from `webdist/`,
+  `/config.js`, `/healthz`, curl/wget installer negotiation (`default.txt`), SPA fallback, cache headers,
+  and the `/ws` RFC6455 WebSocket-to-relay TCP bridge (port/address allowlist, Origin check, 64 KiB
+  server→browser messages, ping/pong, fragmentation, multiple concurrent sessions).
+- CLI: `relay`, `send`, `receive`, `web` with `--relay`, `--pass`, `--code`, `--bind`, `--port`,
+  `--data-ports`, `--public`, `--relays`, `--ports`, `--dist`, `--relay-host`, `--relay-port`.
+
+## Brand
+
+Assets in `brand/` (also served at `/brand/`): badge mark with the croc-and-blood-drop,
+dark/light lockups, wordmark, favicon, 1200×630 social card pointing at `send.cashlessconsumer.in`,
+and palette/typography rules — see `brand/README.md`.
+Palette: Ink `#0B0E11`, Bone `#F5F0E6`, Crimson `#D7263D`, Croc Green `#1F9E8E`, Slate `#8A94A6`.
+Regenerate PNGs with `bash brand/render.sh`.
+
+## Live
+
+- **`https://send.cashlessconsumer.in`** — Blood web server (`127.0.0.1:9014`) + relay
+  (`127.0.0.1:9009–9013`) behind a minimal TLS edge; official v11.7.5 SPA in `webdist/`,
+  branded landing at `/`, app at `/app/`.
+- **Blog:** `https://send.cashlessconsumer.in/blog/` — authored in `blog/posts/*.md`, built by
+  `python3 scripts/build_blog.py` into `webdist/blog/` (replaces upstream croc blog pages there;
+  links to the original croc blog at getcroc.com/blog/). Landing/`/app/` branding comes from
+  `site/index.html` + `python3 scripts/build_site.py`.
+- **Hosting footprint:** `croc-bleed relay` ~3 MB RSS, `croc-bleed web` ~4.4 MB RSS, ~15 MB disk
+  total; idle CPU negligible; bandwidth-bound; no database or object storage; files never stored.
+  Any 1 vCPU / 512 MB host with a TLS edge and a DNS A record is enough. See
+  `blog/posts/2026-12-31-hosting-croc-bleed.md` for requirements.
 
 ## Build and use
 
@@ -37,7 +68,16 @@ blood build croc_bleed.main -o croc-bleed
 
 # Terminal 3 — receive into the current directory
 ./croc-bleed receive word-one-two
+
+# Optional: web client (official v11.7.5 dist is in webdist/)
+./croc-bleed web --bind 127.0.0.1:9014 --public localhost:9014 \
+  --relay-host 127.0.0.1 --relay-port 9009 --ports 9009,9010,9011,9012,9013 \
+  --pass pass123 --dist webdist
+# open http://localhost:9014/?code=word-one-two to receive in a browser
 ```
+
+`webdist/` is mirrored from the official `croc-web` v11.7.5 release by
+`python3 scripts/mirror_webdist.py` (113 files, ~12.2 MiB). `config.js` is dynamic and excluded.
 
 Interoperates with the official CLI, e.g.:
 
@@ -50,16 +90,21 @@ croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.b
 
 ## Verified
 
-- `blood check`, `blood test` (25 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
+- `blood check`, `blood test` (37 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
   SIEC255 and P-384), `blood lint` (0 findings), `blood build`.
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
   small text, and empty file) in all three directions: official → Blood, Blood → official,
   Blood → Blood, using a Blood-hosted relay.
+- Web client: official v11.7.5 SPA served by `croc-bleed web`, receiving a 200 KB random file
+  from a Blood CLI sender through Blood relay + `/ws` bridge in headless Chromium.
 
 ## Limitations
 
-- Implements the legacy SPAKE2 v2 / non-bundle subset. No post-quantum (`pqpake`), SAS
-  confirmation, stored transfers, bundles, resume ranges, folders/symlinks, or web UI.
+- Implements the legacy SPAKE2 v2 / non-bundle subset. **No post-quantum (`pqpake` / ML-KEM)
+  yet**, no SAS confirmation, bundles, resume ranges, folders/symlinks.
+- Web server has no stored-transfer (`--store-dir`) backend: `/config.js` reports `store.enabled=false`.
+  Direct browser↔CLI and browser↔browser transfers work against the official dist.
+- The web client assets are read from `webdist/` at runtime, not embedded in the binary.
 - Advertises no extra `pake.Features`, so official v11.7.5 peers downgrade to this subset.
   Official peers forced to `--pake pq` or `--confirm` cannot interoperate.
 - Relay peer address is reported as `127.0.0.1:0` (Blood's `std.sys.Net` has no remote-peer API).

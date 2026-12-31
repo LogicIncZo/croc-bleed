@@ -1,0 +1,376 @@
+namespace croc_bleed
+
+priv fn test_web_opts() -> WebOptions {
+    let relays: Vec<str> = Vec.new()
+    relays.push("127.0.0.1:9009")
+    relays.push("relay2.example:9009")
+    let ports: Vec<u16> = Vec.new()
+    ports.push(9009)
+    ports.push(9010)
+    WebOptions {
+        bind_host: "127.0.0.1",
+        bind_port: 9014,
+        public_host: "localhost",
+        public_port: 5173,
+        relays: relays,
+        relay_host: "127.0.0.1",
+        relay_port: 9009,
+        ports: ports,
+        password: "pass123",
+        dist: "webdist",
+    }
+}
+
+priv fn test_web_target(opts: WebOptions, query: str) -> Option<WsTarget> {
+    let params = Web.parse_query(query)
+    Web.resolve_ws_target(opts, params)
+}
+
+test "web config js exact shape" {
+    let relays: Vec<str> = Vec.new()
+    relays.push("127.0.0.1:9009")
+    relays.push("relay.example:9010")
+    let js = Web.config_js(relays, "pass123")
+    assert js == "window.__CROC_RUNTIME_CONFIG__ = {\"gatewayURL\":\"/ws\",\"relayAddresses\":[\"127.0.0.1:9009\",\"relay.example:9010\"],\"publicRelay\":false,\"relayPassword\":\"pass123\",\"store\":{\"enabled\":false,\"maxTransferBytes\":0,\"maxFiles\":0,\"maxDownloads\":0,\"expiresSeconds\":0,\"maxExpiresSeconds\":0}};\n"
+}
+
+test "web config js escaping" {
+    let relays: Vec<str> = Vec.new()
+    relays.push("a\"b")
+    let js = Web.config_js(relays, "p\"a\\ss\n")
+    assert js.contains("\"relayAddresses\":[\"a\\\"b\"]")
+    assert js.contains("\"relayPassword\":\"p\\\"a\\\\ss\\n\"")
+    assert js.ends_with("};\n")
+}
+
+test "web path normalization and traversal" {
+    let r0 = Web.static_rel_path("/")
+    match r0 {
+        .Some(v) => assert(v == ""),
+        .None => assert(false),
+    }
+    let r1 = Web.static_rel_path("/assets/app.js")
+    match r1 {
+        .Some(v) => assert(v == "assets/app.js"),
+        .None => assert(false),
+    }
+    let r2 = Web.static_rel_path("/a//b/./c")
+    match r2 {
+        .Some(v) => assert(v == "a/b/c"),
+        .None => assert(false),
+    }
+    let r3 = Web.static_rel_path("/%2e%2e/secret")
+    assert(r3 is .None)
+    let r4 = Web.static_rel_path("/a/../b")
+    assert(r4 is .None)
+    let r5 = Web.static_rel_path("/a/%2e%2e/b")
+    assert(r5 is .None)
+    let r6 = Web.static_rel_path("/%2fetc/passwd")
+    assert(r6 is .None)
+    let r7 = Web.static_rel_path("/a\\b")
+    assert(r7 is .None)
+    let r8 = Web.static_rel_path("/a%00b")
+    assert(r8 is .None)
+    let r9 = Web.static_rel_path("assets/app.js")
+    assert(r9 is .None)
+    let r10 = Web.static_rel_path("/s/AbCdEf0123456789_-abcd")
+    match r10 {
+        .Some(v) => assert(v == "s/AbCdEf0123456789_-abcd"),
+        .None => assert(false),
+    }
+}
+
+test "web content type mapping" {
+    assert Web.content_type_for("index.html") == "text/html; charset=utf-8"
+    assert Web.content_type_for("a/b.js") == "text/javascript; charset=utf-8"
+    assert Web.content_type_for("a/b.css") == "text/css; charset=utf-8"
+    assert Web.content_type_for("croc-ssh.wasm") == "application/wasm"
+    assert Web.content_type_for("croc.png") == "image/png"
+    assert Web.content_type_for("a.jpg") == "image/jpeg"
+    assert Web.content_type_for("a.jpeg") == "image/jpeg"
+    assert Web.content_type_for("a.webp") == "image/webp"
+    assert Web.content_type_for("a.svg") == "image/svg+xml"
+    assert Web.content_type_for("favicon.ico") == "image/x-icon"
+    assert Web.content_type_for("default.txt") == "text/plain; charset=utf-8"
+    assert Web.content_type_for("feed.xml") == "application/xml"
+    assert Web.content_type_for("data.json") == "application/json"
+    assert Web.content_type_for("app.js.map") == "application/json"
+    assert Web.content_type_for("font.woff2") == "font/woff2"
+    assert Web.content_type_for("unknown.bin") == "application/octet-stream"
+    assert Web.content_type_for("noext") == "application/octet-stream"
+}
+
+test "web spa versus 404 decision" {
+    assert Web.has_extension("index.html")
+    assert Web.has_extension("missing.js")
+    assert Web.has_extension(".env")
+    assert !Web.has_extension("missing")
+    assert !Web.has_extension("dir/file")
+    assert Web.static_missing_is_spa("", false)
+    assert Web.static_missing_is_spa("missing", false)
+    assert Web.static_missing_is_spa("blog/some-post", false)
+    assert Web.static_missing_is_spa("dir.v1", true)
+    assert !Web.static_missing_is_spa("missing.js", false)
+    assert !Web.static_missing_is_spa("assets/app.css", false)
+}
+
+test "web ws accept key rfc6455 example" {
+    assert Web.ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+}
+
+test "web ws frame encode and parse roundtrip" {
+    let server_bin = Web.ws_encode(2u8, b"hi", true)
+    assert std.bytes.cmp(server_bin, [0x82u8, 2u8, 104u8, 105u8]) == .Equal
+    let server_ping = Web.ws_encode(9u8, b"", true)
+    assert std.bytes.cmp(server_ping, [0x89u8, 0u8]) == .Equal
+    let mask: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d]
+    let bin = web_ws_encode_masked(2u8, b"hello", true, mask)
+    let buf = std.bytes.Bytes.from_vec(move bin)
+    match Web.ws_parse(mut buf, 1024) {
+        .Frame(f) => {
+            assert f.fin
+            assert f.opcode == 2u8
+            assert std.bytes.cmp(f.payload, b"hello") == .Equal
+        },
+        .More => assert(false),
+        .Bad { code: _ } => assert(false),
+    }
+    assert buf.len() == 0
+    let ping = web_ws_encode_masked(9u8, b"abc", true, mask)
+    let pbuf = std.bytes.Bytes.from_vec(move ping)
+    match Web.ws_parse(mut pbuf, 1024) {
+        .Frame(f) => {
+            assert f.opcode == 9u8
+            assert std.bytes.cmp(f.payload, b"abc") == .Equal
+        },
+        .More => assert(false),
+        .Bad { code: _ } => assert(false),
+    }
+    let pong = web_ws_encode_masked(10u8, b"", true, mask)
+    let pbuf2 = std.bytes.Bytes.from_vec(move pong)
+    match Web.ws_parse(mut pbuf2, 1024) {
+        .Frame(f) => assert f.opcode == 10u8,
+        .More => assert(false),
+        .Bad { code: _ } => assert(false),
+    }
+    let close = web_ws_encode_masked(8u8, [0x03u8, 0xe8u8], true, mask)
+    let cbuf = std.bytes.Bytes.from_vec(move close)
+    match Web.ws_parse(mut cbuf, 1024) {
+        .Frame(f) => {
+            assert f.opcode == 8u8
+            assert f.payload.len() == 2
+            assert f.payload[0] == 3u8 && f.payload[1] == 232u8
+        },
+        .More => assert(false),
+        .Bad { code: _ } => assert(false),
+    }
+}
+
+test "web ws fragmented frames and errors" {
+    let mask: [u8; 4] = [1, 2, 3, 4]
+    let first = web_ws_encode_masked(2u8, b"he", false, mask)
+    let second = web_ws_encode_masked(0u8, b"llo", true, mask)
+    let buf = std.bytes.Bytes.from_vec(move first)
+    buf.push_bytes(second)
+    match Web.ws_parse(mut buf, 1024) {
+        .Frame(f) => {
+            assert !f.fin
+            assert f.opcode == 2u8
+            assert std.bytes.cmp(f.payload, b"he") == .Equal
+        },
+        .More => assert(false),
+        .Bad { code: _ } => assert(false),
+    }
+    match Web.ws_parse(mut buf, 1024) {
+        .Frame(f) => {
+            assert f.fin
+            assert f.opcode == 0u8
+            assert std.bytes.cmp(f.payload, b"llo") == .Equal
+        },
+        .More => assert(false),
+        .Bad { code: _ } => assert(false),
+    }
+    let unmasked = Web.ws_encode(2u8, b"x", true)
+    let ubuf = std.bytes.Bytes.from_vec(move unmasked)
+    match Web.ws_parse(mut ubuf, 1024) {
+        .Bad { code } => assert(code == 1002u16),
+        .More => assert(false),
+        .Frame(_) => assert(false),
+    }
+    let raw = std.bytes.Bytes.new()
+    raw.push_byte(0x82u8)
+    raw.push_byte(0xFFu8)
+    raw.push_u64_be(2000u64)
+    match Web.ws_parse(mut raw, 1024) {
+        .Bad { code } => assert(code == 1009u16),
+        .More => assert(false),
+        .Frame(_) => assert(false),
+    }
+    let short = std.bytes.Bytes.new()
+    short.push_byte(0x82u8)
+    match Web.ws_parse(mut short, 1024) {
+        .More => assert(true),
+        .Bad { code: _ } => assert(false),
+        .Frame(_) => assert(false),
+    }
+    let lbuf = std.bytes.Bytes.new()
+    lbuf.push_byte(0x89u8)
+    lbuf.push_byte(0xFEu8)
+    lbuf.push_u16_be(130u16)
+    match Web.ws_parse(mut lbuf, 1024) {
+        .Bad { code } => assert(code == 1002u16),
+        .More => assert(false),
+        .Frame(_) => assert(false),
+    }
+}
+
+test "web origin validation" {
+    assert Web.origin_allowed("http://127.0.0.1:8080", "127.0.0.1:8080", "localhost", 5173)
+    assert Web.origin_allowed("https://LOCALHOST:8080", "example.com", "localhost", 8080)
+    assert Web.origin_allowed("http://localhost:5173", "127.0.0.1:9014", "localhost", 5173)
+    assert Web.origin_allowed("https://localhost:5173", "127.0.0.1:9014", "localhost", 5173)
+    assert Web.origin_allowed("http://localhost:5173/", "127.0.0.1:9014", "localhost", 5173)
+    assert !Web.origin_allowed("http://localhost", "127.0.0.1:9014", "localhost", 5173)
+    assert !Web.origin_allowed("http://evil.com", "127.0.0.1:9014", "localhost", 5173)
+    assert !Web.origin_allowed("null", "127.0.0.1:9014", "localhost", 5173)
+    assert Web.origin_allowed("http://localhost:9999", "other.test", "localhost", 0)
+    assert !Web.origin_allowed("http://evil.com:9999", "other.test", "localhost", 0)
+}
+
+test "web query parsing and allowlist resolution" {
+    let params = Web.parse_query("port=9010&address=127.0.0.1%3A9009&relay=0")
+    assert params.len() == 3
+    assert params[0].key == "port" && params[0].value == "9010"
+    assert params[1].key == "address" && params[1].value == "127.0.0.1:9009"
+    assert params[2].key == "relay" && params[2].value == "0"
+    let opts = test_web_opts()
+    let t1 = test_web_target(opts, "port=9010&address=127.0.0.1:9009")
+    match t1 {
+        .Some(t) => {
+            assert t.host == "127.0.0.1"
+            assert t.port == 9010
+        },
+        .None => assert(false),
+    }
+    let t2 = test_web_target(opts, "port=9010&relay=1")
+    match t2 {
+        .Some(t) => {
+            assert t.host == "relay2.example"
+            assert t.port == 9010
+        },
+        .None => assert(false),
+    }
+    let t3 = test_web_target(opts, "port=9009")
+    match t3 {
+        .Some(t) => {
+            assert t.host == "127.0.0.1"
+            assert t.port == 9009
+        },
+        .None => assert(false),
+    }
+    let t4 = test_web_target(opts, "address=127.0.0.1:9009")
+    assert(t4 is .None)
+    let t5 = test_web_target(opts, "port=1234&relay=0")
+    assert(t5 is .None)
+    let t6 = test_web_target(opts, "port=9010&address=evil.example:9009")
+    assert(t6 is .None)
+    let t7 = test_web_target(opts, "port=9010&relay=2")
+    assert(t7 is .None)
+    let t8 = test_web_target(opts, "port=9010&relay=nope")
+    assert(t8 is .None)
+    let t9 = test_web_target(opts, "port=9010&address=127.0.0.1:9010")
+    assert(t9 is .None)
+    let t10 = test_web_target(opts, "port=9010&address=LOCALHOST:9009")
+    assert(t10 is .None)
+}
+
+test "web authority relays and local host" {
+    let a1 = Web.parse_authority("localhost:5173", 0)
+    match a1 {
+        .Some(p) => {
+            assert p.0 == "localhost"
+            assert p.1 == 5173
+        },
+        .None => assert(false),
+    }
+    let a2 = Web.parse_authority("localhost", 9014)
+    match a2 {
+        .Some(p) => {
+            assert p.0 == "localhost"
+            assert p.1 == 9014
+        },
+        .None => assert(false),
+    }
+    let a3 = Web.parse_authority("127.0.0.1", 0)
+    match a3 {
+        .Some(p) => assert p.1 == 0,
+        .None => assert(false),
+    }
+    let a4 = Web.parse_authority("[::1]:8080", 0)
+    match a4 {
+        .Some(p) => {
+            assert p.0 == "::1"
+            assert p.1 == 8080
+        },
+        .None => assert(false),
+    }
+    let relays = Web.normalize_relays("127.0.0.1, relay.example:9008", 9009)
+    match relays {
+        .Some(list) => {
+            assert list.len() == 2
+            assert list[0] == "127.0.0.1:9009"
+            assert list[1] == "relay.example:9008"
+        },
+        .None => assert(false),
+    }
+    match Web.normalize_relays(" , ", 9009) {
+        .Some(_) => assert(false),
+        .None => assert(true),
+    }
+    assert Web.is_local_host("localhost")
+    assert Web.is_local_host("127.0.0.1")
+    assert Web.is_local_host("127.0.0.2")
+    assert Web.is_local_host("::1")
+    assert !Web.is_local_host("example.com")
+    assert !Web.is_local_host("0.0.0.0")
+    assert Web.format_address("127.0.0.1", 9009) == "127.0.0.1:9009"
+    assert Web.format_address("::1", 9009) == "[::1]:9009"
+}
+
+test "web http head parsing" {
+    let head = "GET /config.js?v=1 HTTP/1.1\r\nHost: example.test\r\nUser-Agent: curl/8.5.0\r\nConnection: keep-alive"
+    let req_opt = Web.parse_head(head)
+    match req_opt {
+        .Some(req) => {
+            assert req.method == "GET"
+            assert req.target == "/config.js?v=1"
+            assert req.path == "/config.js"
+            assert req.query == "v=1"
+            assert req.headers.len() == 3
+            assert req.headers[0].name == "host" && req.headers[0].value == "example.test"
+            assert req.headers[1].name == "user-agent" && req.headers[1].value == "curl/8.5.0"
+            assert req.headers[2].name == "connection" && req.headers[2].value == "keep-alive"
+        },
+        .None => assert(false),
+    }
+    match Web.parse_head("HEAD / HTTP/1.1\r\nHost: x") {
+        .Some(req) => {
+            assert req.method == "HEAD"
+            assert req.path == "/"
+            assert req.query == ""
+        },
+        .None => assert(false),
+    }
+    match Web.parse_head("POST /healthz HTTP/1.1\r\nHost: x") {
+        .Some(req) => assert req.method == "POST",
+        .None => assert(false),
+    }
+    match Web.parse_head("garbage") {
+        .Some(_) => assert(false),
+        .None => assert(true),
+    }
+    match Web.parse_head("GET / HTTP/2.0") {
+        .Some(_) => assert(false),
+        .None => assert(true),
+    }
+}

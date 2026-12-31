@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="croc-bleed mark">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#161C24"/>
+      <stop offset="1" stop-color="#07090C"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#F2415A"/>
+      <stop offset="1" stop-color="#B3122B"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="none" stroke="#D7263D" stroke-opacity="0.45" stroke-width="6"/>
+  <!-- upper jaw -->
+  <path d="M64 236 L120 196 L192 172 L228 132 L276 160 L446 204 Q478 212 478 234 L478 246 L92 262 Z" fill="#F5F0E6"/>
+  <!-- eye -->
+  <circle cx="246" cy="176" r="15" fill="#0B0E11"/>
+  <circle cx="251" cy="172" r="4.5" fill="#D7263D"/>
+  <!-- teeth -->
+  <path d="M188 246 L204 280 L220 246 L236 280 L252 246 L268 280 L284 246 L300 280 L316 246 L332 280 L348 246 L364 280 L380 246 L396 280 L412 248 Z" fill="#F5F0E6"/>
+  <!-- lower jaw in croc green -->
+  <path d="M110 300 Q150 344 230 348 L356 348 Q428 344 456 312 L444 298 L150 288 Z" fill="#1F9E8E"/>
+  <!-- blood drop -->
+  <path d="M300 330 C 286 360 274 382 274 404 A 34 34 0 0 0 342 404 C 342 382 330 360 314 330 Z" fill="url(#drop)"/>
+  <path d="M288 406 A 12 12 0 0 1 300 394" fill="none" stroke="#F5F0E6" stroke-opacity="0.8" stroke-width="6" stroke-linecap="round"/>
+</svg>

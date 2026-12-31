@@ -1,0 +1,1653 @@
+namespace croc_bleed
+
+/// Options for the croc-web compatible HTTP and WebSocket bridge server.
+pub struct WebOptions {
+    pub bind_host: str
+    pub bind_port: u16
+    pub public_host: str
+    /// `0` means the public pattern carries no explicit port.
+    pub public_port: u16
+    /// Relay addresses exposed in `/config.js` and allowed for `/ws`.
+    pub relays: Vec<str>
+    pub relay_host: str
+    pub relay_port: u16
+    pub ports: Vec<u16>
+    pub password: str
+    pub dist: str
+}
+
+/// Marker namespace for the web server helpers.
+@derive(Copy)
+pub struct Web {}
+
+/// One HTTP header, with the name lower-cased.
+pub struct HttpHeader {
+    pub name: str
+    pub value: str
+}
+
+/// A parsed HTTP/1.x request head.
+pub struct HttpRequest {
+    pub method: str
+    pub target: str
+    pub path: str
+    pub query: str
+    pub headers: Vec<HttpHeader>
+}
+
+/// One `key=value` query pair, percent-decoded.
+pub struct QueryPair {
+    pub key: str
+    pub value: str
+}
+
+/// The upstream TCP target chosen for one `/ws` request.
+pub struct WsTarget {
+    pub host: str
+    pub port: u16
+}
+
+/// One decoded WebSocket frame.
+pub struct WsFrame {
+    pub fin: bool
+    pub opcode: u8
+    pub payload: Vec<u8>
+}
+
+/// Result of parsing one WebSocket frame from a byte buffer.
+pub enum WsParse {
+    More,
+    Frame(WsFrame),
+    Bad { code: u16 },
+}
+
+const WEB_LISTENER_BASE: u64 = 9223372036854775808
+const WEB_UPSTREAM_BASE: u64 = 4611686018427387904
+const ST_HTTP: u8 = 0
+const ST_WS: u8 = 1
+const ST_CLOSING: u8 = 2
+
+const WS_MAX_PAYLOAD: u64 = 64 * 1024 * 1024 + 64
+const WS_HEADER_MAX: u64 = 64 * 1024
+const WS_PING_NS: u64 = 25 * 1000000000
+
+@derive(Eq, Copy)
+priv enum WebStep {
+    Moved { n: u64 },
+    Blocked,
+    Ended,
+    Failed,
+}
+
+priv struct WebConn {
+    state: u8,
+    inbuf: std.bytes.Bytes,
+    outbox: std.bytes.Bytes,
+    up_out: std.bytes.Bytes,
+    upstream_fd: i32,
+    next_ping: u64,
+    ping_counter: u64,
+    ws_frag: u8,
+}
+
+priv fn WebConn.new() -> WebConn {
+    WebConn {
+        state: ST_HTTP,
+        inbuf: std.bytes.Bytes.with_capacity(4096),
+        outbox: std.bytes.Bytes.with_capacity(4096),
+        up_out: std.bytes.Bytes.with_capacity(4096),
+        upstream_fd: -1,
+        next_ping: 0,
+        ping_counter: 0,
+        ws_frag: 0,
+    }
+}
+
+priv struct WebServer {
+    opts: WebOptions,
+    sessions: Map<i32, WebConn>,
+    upstream_owner: Map<i32, i32>,
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10u8 {
+        48u8 + v
+    } else {
+        97u8 + (v - 10u8)
+    }
+}
+
+priv fn json_escape_into(mut out: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            out.push_str("\\r")
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b == 8u8 {
+            out.push_str("\\b")
+        } else if b == 12u8 {
+            out.push_str("\\f")
+        } else if b < 32u8 {
+            out.push_str("\\u00")
+            out.push_byte(hex_digit(b >> 4))
+            out.push_byte(hex_digit(b & 15u8))
+        } else {
+            out.push_byte(b)
+        }
+    }
+}
+
+/// Render the exact `/config.js` body.
+pub fn Web.config_js(relays: [str], password: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("window.__CROC_RUNTIME_CONFIG__ = {\"gatewayURL\":\"/ws\",\"relayAddresses\":[")
+    for i in 0..relays.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        out.push_str("\"")
+        json_escape_into(mut out, relays[i])
+        out.push_str("\"")
+    }
+    out.push_str("],\"publicRelay\":false,\"relayPassword\":\"")
+    json_escape_into(mut out, password)
+    out.push_str("\",\"store\":{\"enabled\":false,\"maxTransferBytes\":0,\"maxFiles\":0,\"maxDownloads\":0,\"expiresSeconds\":0,\"maxExpiresSeconds\":0}};\n")
+    out.into_str() ?? ""
+}
+
+/// Parse `HOST[:PORT]` (or `[v6][:PORT]`), using `default_port` when no port is present.
+pub fn Web.parse_authority(spec: str, default_port: u16) -> Option<(str, u16)> {
+    let s = std.text.trim(spec)
+    if s.len() == 0 {
+        return .None
+    }
+    if s.starts_with("[") {
+        let close_opt: Option<u64> = try {
+            Option.Some(s.find("]")?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        let .Some(close) = close_opt else {
+            return .None
+        }
+        if close <= 1 {
+            return .None
+        }
+        let host = s[1..close].clone()
+        if close + 1 == s.len() {
+            return .Some((host, default_port))
+        }
+        if s.byte(close + 1) != 58u8 {
+            return .None
+        }
+        let .Some(port) = parse_u16(s[close + 2..s.len()]) else {
+            return .None
+        }
+        return .Some((host, port))
+    }
+    let colons = s.split(":").len() - 1
+    if colons == 0 {
+        return .Some((s.clone(), default_port))
+    }
+    if colons == 1 {
+        let parts = s.split(":")
+        let host = parts[0].trim()
+        if host.len() == 0 {
+            return .None
+        }
+        let .Some(port) = parse_u16(parts[1]) else {
+            return .None
+        }
+        return .Some((host.clone(), port))
+    }
+    // Unbracketed IPv6 literal without a port.
+    .Some((s.clone(), default_port))
+}
+
+/// Format a host and port back into `host:port` (bracketing IPv6).
+pub fn Web.format_address(host: str, port: u16) -> str {
+    let out = std.text.with_capacity(host.len() + 8)
+    if host.contains(":") {
+        out.push("[")
+        out.push(host)
+        out.push("]")
+    } else {
+        out.push(host)
+    }
+    out.push(":")
+    out.push_u64(port.to_u64())
+    out
+}
+
+/// Parse a comma-separated relay host list, filling in `default_port` where omitted.
+pub fn Web.normalize_relays(spec: str, default_port: u16) -> Option<Vec<str>> {
+    let out: Vec<str> = Vec.new()
+    for part in spec.split(",") {
+        let item = std.text.trim(part)
+        if item.len() == 0 {
+            continue
+        }
+        let .Some((host, port)) = Web.parse_authority(item, default_port) else {
+            return .None
+        }
+        if host.len() == 0 || port == 0 {
+            return .None
+        }
+        out.push(Web.format_address(host, port))
+    }
+    if out.len() == 0 {
+        return .None
+    }
+    .Some(out)
+}
+
+/// True for localhost and loopback literals used by the `--public` bind rule.
+pub fn Web.is_local_host(host: str) -> bool {
+    if host == "localhost" || host == "::1" {
+        return true
+    }
+    host.starts_with("127.")
+}
+
+/// Decode a percent-encoded UTF-8 string.
+pub fn Web.percent_decode(s: str, form: bool) -> Option<str> {
+    let decoded: Vec<u8> = if form {
+        std.enc.percent_decode_form_bytes(std.bytes.of_str(s)) catch {
+            std.Malformed { .. } => return .None,
+        }
+    } else {
+        std.enc.percent_decode_bytes(std.bytes.of_str(s)) catch {
+            std.Malformed { .. } => return .None,
+        }
+    }
+    let text: str = std.text.from_utf8_slice(decoded) catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+/// Normalize a URL path to a safe path relative to the dist directory.
+/// Returns `None` for traversal, absolute escapes, NUL, or bad percent escapes.
+pub fn Web.static_rel_path(url_path: str) -> Option<str> {
+    if !url_path.starts_with("/") {
+        return .None
+    }
+    let out = std.text.with_capacity(url_path.len())
+    for raw_seg in url_path.split("/") {
+        if raw_seg.len() == 0 || raw_seg == "." {
+            continue
+        }
+        let .Some(seg) = Web.percent_decode(raw_seg, false) else {
+            return .None
+        }
+        if seg == "." || seg.len() == 0 {
+            continue
+        }
+        if seg == ".." || seg.contains("/") || seg.contains("\\") {
+            return .None
+        }
+        for i in 0..seg.len() {
+            if seg.byte(i) == 0u8 {
+                return .None
+            }
+        }
+        if out.len() > 0 {
+            out.push("/")
+        }
+        out.push(seg)
+    }
+    .Some(out)
+}
+
+priv fn extension_of(rel: str) -> str {
+    let segs = rel.split("/")
+    let last = if segs.len() > 0 {
+        segs[segs.len() - 1]
+    } else {
+        rel
+    }
+    let dot_opt: Option<u64> = try {
+        Option.Some(last.rfind(".")?)
+    } catch {
+        NotFound { .. } => .None,
+    }
+    let .Some(dot) = dot_opt else {
+        return ""
+    }
+    if dot + 1 >= last.len() {
+        return ""
+    }
+    std.text.lower(last[dot + 1..last.len()])
+}
+
+/// True when the final path segment has a non-empty extension.
+pub fn Web.has_extension(rel: str) -> bool {
+    extension_of(rel).len() > 0
+}
+
+/// Directory or extensionless missing path falls back to the SPA index.
+pub fn Web.static_missing_is_spa(rel: str, is_directory: bool) -> bool {
+    if is_directory {
+        return true
+    }
+    if rel.len() == 0 {
+        return true
+    }
+    !Web.has_extension(rel)
+}
+
+/// Content-Type by file extension.
+pub fn Web.content_type_for(path: str) -> str {
+    let ext = extension_of(path)
+    if ext == "html" || ext == "htm" {
+        return "text/html; charset=utf-8"
+    }
+    if ext == "js" || ext == "mjs" {
+        return "text/javascript; charset=utf-8"
+    }
+    if ext == "css" {
+        return "text/css; charset=utf-8"
+    }
+    if ext == "wasm" {
+        return "application/wasm"
+    }
+    if ext == "png" {
+        return "image/png"
+    }
+    if ext == "jpg" || ext == "jpeg" {
+        return "image/jpeg"
+    }
+    if ext == "gif" {
+        return "image/gif"
+    }
+    if ext == "webp" {
+        return "image/webp"
+    }
+    if ext == "avif" {
+        return "image/avif"
+    }
+    if ext == "svg" {
+        return "image/svg+xml"
+    }
+    if ext == "ico" {
+        return "image/x-icon"
+    }
+    if ext == "txt" {
+        return "text/plain; charset=utf-8"
+    }
+    if ext == "xml" {
+        return "application/xml"
+    }
+    if ext == "json" || ext == "map" {
+        return "application/json"
+    }
+    if ext == "webmanifest" {
+        return "application/manifest+json"
+    }
+    if ext == "woff2" {
+        return "font/woff2"
+    }
+    if ext == "woff" {
+        return "font/woff"
+    }
+    if ext == "ttf" {
+        return "font/ttf"
+    }
+    if ext == "otf" {
+        return "font/otf"
+    }
+    "application/octet-stream"
+}
+
+/// Parse an HTTP request head (without the terminating blank line).
+pub fn Web.parse_head(text: str) -> Option<HttpRequest> {
+    let lines = text.split("\r\n")
+    if lines.len() == 0 {
+        return .None
+    }
+    let parts = lines[0].split(" ")
+    if parts.len() < 3 {
+        return .None
+    }
+    let method = parts[0].clone()
+    let target = parts[1].clone()
+    let version = parts[2]
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return .None
+    }
+    let qpos_opt: Option<u64> = try {
+        Option.Some(target.find("?")?)
+    } catch {
+        NotFound { .. } => .None,
+    }
+    let path = if qpos_opt is .Some(pos) {
+        target[0..pos].clone()
+    } else {
+        target.clone()
+    }
+    let query = if qpos_opt is .Some(pos) {
+        target[pos + 1..target.len()].clone()
+    } else {
+        ""
+    }
+    let headers: Vec<HttpHeader> = Vec.new()
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.len() == 0 {
+            continue
+        }
+        let colon_opt: Option<u64> = try {
+            Option.Some(line.find(":")?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        let .Some(colon) = colon_opt else {
+            return .None
+        }
+        let name = std.text.lower(std.text.trim(line[0..colon]))
+        let value = std.text.trim(line[colon + 1..line.len()]).clone()
+        headers.push(HttpHeader { name: name, value: value })
+    }
+    .Some(HttpRequest { method: method, target: target, path: path, query: query, headers: headers })
+}
+
+priv fn req_header(headers: [HttpHeader], name: str) -> Option<str> {
+    for i in 0..headers.len() {
+        if headers[i].name == name {
+            return .Some(headers[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Parse a raw query string into percent-decoded key/value pairs.
+pub fn Web.parse_query(query: str) -> Vec<QueryPair> {
+    let out: Vec<QueryPair> = Vec.new()
+    if query.len() == 0 {
+        return out
+    }
+    for part in query.split("&") {
+        if part.len() == 0 {
+            continue
+        }
+        let pair_opt: Option<std.text.Pair> = try {
+            Option.Some(std.text.split_once(part, "=")?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        let pair = if pair_opt is .Some(p) {
+            p
+        } else {
+            std.text.Pair { before: part.clone(), after: "" }
+        }
+        let key_opt = Web.percent_decode(pair.before, true)
+        let value_opt = Web.percent_decode(pair.after, true)
+        if key_opt is .Some(key) && value_opt is .Some(value) {
+            out.push(QueryPair { key: key, value: value })
+        }
+    }
+    out
+}
+
+/// Look up one query parameter.
+pub fn Web.query_get(params: [QueryPair], key: str) -> Option<str> {
+    for i in 0..params.len() {
+        if params[i].key == key {
+            return .Some(params[i].value.clone())
+        }
+    }
+    .None
+}
+
+priv fn address_allowed(opts: WebOptions, address: str) -> bool {
+    for i in 0..opts.relays.len() {
+        if opts.relays[i] == address {
+            return true
+        }
+    }
+    let active = Web.format_address(opts.relay_host, opts.relay_port)
+    address == active
+}
+
+/// Validate `/ws` query parameters and choose the upstream dial target.
+/// The dial port is the requested `port`, while the host comes from `address`
+/// or `relayAddresses[relay]`.
+pub fn Web.resolve_ws_target(opts: WebOptions, params: [QueryPair]) -> Option<WsTarget> {
+    let .Some(port_raw) = Web.query_get(params, "port") else {
+        return .None
+    }
+    let .Some(port) = parse_u16(port_raw) else {
+        return .None
+    }
+    if !opts.ports.contains(port) {
+        return .None
+    }
+    let chosen = if Web.query_get(params, "address") is .Some(addr_raw) {
+        let addr = std.text.trim(addr_raw)
+        if !address_allowed(opts, addr) {
+            return .None
+        }
+        addr.clone()
+    } else {
+        let idx: u64 = if Web.query_get(params, "relay") is .Some(relay_raw) {
+            let .Some(index) = parse_u16(relay_raw) else {
+                return .None
+            }
+            index.to_u64()
+        } else {
+            0
+        }
+        if idx >= opts.relays.len() {
+            return .None
+        }
+        opts.relays[idx].clone()
+    }
+    let .Some((host, _addr_port)) = Web.parse_authority(chosen, opts.relay_port) else {
+        return .None
+    }
+    .Some(WsTarget { host: host, port: port })
+}
+
+priv fn origin_authority(origin: str) -> Option<str> {
+    let s = std.text.trim(origin)
+    if s.len() == 0 {
+        return .None
+    }
+    let rest = if s.contains("://") {
+        let sep_opt: Option<u64> = try {
+            Option.Some(s.find("://")?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        let .Some(sep) = sep_opt else {
+            return .None
+        }
+        s[sep + 3..s.len()].clone()
+    } else {
+        s.clone()
+    }
+    let end = rest.len()
+    for path_sep in ["/", "?", "#"] {
+        let pos_opt: Option<u64> = try {
+            Option.Some(rest.find(path_sep)?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        if pos_opt is .Some(pos) {
+            if pos < end {
+                end = pos
+            }
+        }
+    }
+    if end == 0 {
+        return .None
+    }
+    .Some(std.text.lower(rest[0..end]))
+}
+
+/// Origin allow rule: same authority as `Host`, or matching the public website pattern.
+pub fn Web.origin_allowed(origin: str, host_header: str, public_host: str, public_port: u16) -> bool {
+    let auth_opt = origin_authority(origin)
+    let .Some(auth) = auth_opt else {
+        return false
+    }
+    let host = std.text.lower(std.text.trim(host_header))
+    if host.len() > 0 && auth == host {
+        return true
+    }
+    let pub_host = std.text.lower(std.text.trim(public_host))
+    if public_port != 0 {
+        let expected = Web.format_address(pub_host, public_port)
+        if auth == expected {
+            return true
+        }
+    } else {
+        let auth_host = if auth.starts_with("[") {
+            let close_opt: Option<u64> = try {
+                Option.Some(auth.find("]")?)
+            } catch {
+                NotFound { .. } => .None,
+            }
+            if close_opt is .Some(close) {
+                auth[1..close].clone()
+            } else {
+                auth.clone()
+            }
+        } else if auth.contains(":") {
+            let parts = auth.split(":")
+            parts[0].clone()
+        } else {
+            auth.clone()
+        }
+        if auth_host == pub_host {
+            return true
+        }
+    }
+    false
+}
+
+/// Compute `Sec-WebSocket-Accept` from `Sec-WebSocket-Key`.
+pub fn Web.ws_accept_key(key: str) -> str {
+    let joined = std.text.with_capacity(key.len() + 36)
+    joined.push(key)
+    joined.push("258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    let digest = std.crypto.sha1(std.bytes.of_str(joined))
+    std.enc.base64_str(digest, .Standard)
+}
+
+/// Encode one unmasked (server-to-client) WebSocket frame.
+pub fn Web.ws_encode(opcode: u8, payload: [u8], fin: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 10)
+    let first: u8 = if fin {
+        0x80u8 | (opcode & 0x0fu8)
+    } else {
+        opcode & 0x0fu8
+    }
+    out.push_byte(first)
+    let len = payload.len()
+    if len <= 125 {
+        out.push_byte(len.to_u8())
+    } else if len <= 65535 {
+        out.push_byte(126u8)
+        out.push_u16_be(len.to_u16())
+    } else {
+        out.push_byte(127u8)
+        out.push_u64_be(len)
+    }
+    out.push_bytes(payload)
+    out.into_vec()
+}
+
+/// Encode one masked (client-to-server) WebSocket frame.
+priv fn web_ws_encode_masked(opcode: u8, payload: [u8], fin: bool, mask: [u8; 4]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 14)
+    let first: u8 = if fin {
+        0x80u8 | (opcode & 0x0fu8)
+    } else {
+        opcode & 0x0fu8
+    }
+    out.push_byte(first)
+    let len = payload.len()
+    if len <= 125 {
+        out.push_byte(0x80u8 | len.to_u8())
+    } else if len <= 65535 {
+        out.push_byte(0x80u8 | 126u8)
+        out.push_u16_be(len.to_u16())
+    } else {
+        out.push_byte(0x80u8 | 127u8)
+        out.push_u64_be(len)
+    }
+    for i in 0..4 {
+        out.push_byte(mask[i])
+    }
+    for i in 0..len {
+        out.push_byte(payload[i] ^ mask[i % 4])
+    }
+    out.into_vec()
+}
+
+/// Parse one masked client WebSocket frame. Consumes the frame on success.
+pub fn Web.ws_parse(mut buf: std.bytes.Bytes, max_payload: u64) -> WsParse {
+    if buf.len() < 2 {
+        return .More
+    }
+    let b0 = buf.byte(0)
+    let b1 = buf.byte(1)
+    let fin = (b0 & 0x80u8) != 0
+    let rsv = b0 & 0x70u8
+    let opcode = b0 & 0x0fu8
+    let masked = (b1 & 0x80u8) != 0
+    let len7 = b1 & 0x7fu8
+    if rsv != 0 {
+        return .Bad { code: 1002 }
+    }
+    if !(opcode == 0u8 || opcode == 1u8 || opcode == 2u8 || opcode == 8u8 || opcode == 9u8 || opcode == 10u8) {
+        return .Bad { code: 1002 }
+    }
+    let plen: u64 = 0
+    let hdr: u64 = 2
+    if len7 == 126u8 {
+        if buf.len() < 4 {
+            return .More
+        }
+        plen = std.bytes.load_u16_be(buf.view_range(0, 4), 2).to_u64()
+        hdr = 4
+    } else if len7 == 127u8 {
+        if buf.len() < 10 {
+            return .More
+        }
+        plen = std.bytes.load_u64_be(buf.view_range(0, 10), 2)
+        hdr = 10
+    } else {
+        plen = len7.to_u64()
+    }
+    if opcode >= 8u8 {
+        if !fin || plen > 125 {
+            return .Bad { code: 1002 }
+        }
+    }
+    if plen > max_payload {
+        return .Bad { code: 1009 }
+    }
+    if !masked {
+        return .Bad { code: 1002 }
+    }
+    let total: u64 = hdr + 4 + plen
+    if buf.len() < total {
+        return .More
+    }
+    let m: [u8; 4] = [
+        buf.byte(hdr),
+        buf.byte(hdr + 1),
+        buf.byte(hdr + 2),
+        buf.byte(hdr + 3),
+    ]
+    let payload: Vec<u8> = Vec.with_capacity<u8>(plen)
+    for i in 0..plen {
+        payload.push(buf.byte(hdr + 4 + i) ^ m[i % 4])
+    }
+    buf.consume(total)
+    .Frame(WsFrame { fin: fin, opcode: opcode, payload: payload })
+}
+
+// ---------------------------------------------------------------------------
+// Filesystem and socket helpers
+// ---------------------------------------------------------------------------
+
+priv fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind: _, path: _ } => return .None,
+    }
+    .Some(data)
+}
+
+priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.list(path) catch {
+        std.sys.IoError { kind: _, path: _ } => return false,
+    }
+    true
+}
+
+priv fn resolve_host_opt(host: str, port: u16) -> Option<std.sys.SocketAddr> needs { std.sys.Dns } {
+    if host == "localhost" {
+        return .Some(std.sys.SocketAddr.localhost(port))
+    }
+    let direct: Option<std.sys.SocketAddr> = try {
+        Option.Some(std.sys.SocketAddr.parse_ip(host, port)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    if direct is .Some(addr) {
+        return .Some(addr)
+    }
+    let hosts: Vec<str> = std.sys.Dns.resolve(host) catch {
+        std.sys.DnsError.InvalidHost { .. } | std.sys.DnsError.NotFound { .. } | std.sys.DnsError.TemporaryFailure { .. } | std.sys.DnsError.ServerFailure { .. } | std.sys.DnsError.OutOfMemory { .. } | std.sys.DnsError.Platform { .. } => return .None,
+    }
+    if hosts.len() == 0 {
+        return .None
+    }
+    let parsed: Option<std.sys.SocketAddr> = try {
+        Option.Some(std.sys.SocketAddr.parse_ip(hosts[0], port)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    parsed
+}
+
+priv fn dial_upstream(host: str, port: u16) -> Option<i32> needs { std.sys.Net, std.sys.Dns } {
+    let addr_opt = resolve_host_opt(host, port)
+    let .Some(addr) = addr_opt else {
+        return .None
+    }
+    let fd = std.sys.Net.connect(addr, .None) catch {
+        std.sys.IoError { kind: _, path: _ } => return .None,
+    }
+    let ok = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        true
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => false,
+    }
+    if !ok {
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    .Some(std.os.into_raw(move fd))
+}
+
+priv fn web_step_of(err: std.sys.IoError) -> WebStep {
+    match err.kind {
+        .WouldBlock => .Blocked,
+        .Other { code } => if code == std.os.EINTR {
+            .Blocked
+        } else {
+            .Failed
+        },
+        _ => .Failed,
+    }
+}
+
+priv fn web_close_fd(raw: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(raw)
+    std.sys.Net.close_quiet(move f)
+}
+
+priv fn web_fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> WebStep needs { std.sys.Net } {
+    let f = std.os.from_raw(raw)
+    let got: WebStep = try {
+        let n = std.sys.Net.recv_upto(f, mut into, max)?
+        if n == 0 {
+            .Ended
+        } else {
+            .Moved { n: n }
+        }
+    } catch {
+        err => web_step_of(err),
+    }
+    let _ = std.os.into_raw(move f)
+    got
+}
+
+priv fn web_fd_write_some(raw: i32, tx: std.bytes.Bytes, from: u64) -> WebStep needs { std.sys.Net } {
+    let f = std.os.from_raw(raw)
+    let put: WebStep = try {
+        .Moved { n: std.sys.Net.send_from(f, tx, from)? }
+    } catch {
+        err => web_step_of(err),
+    }
+    let _ = std.os.into_raw(move f)
+    put
+}
+
+priv fn flush_bytes(fd: i32, mut buf: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    if buf.len() == 0 {
+        return true
+    }
+    let sent: WebStep = loop (at: u64 = 0) {
+        if at == buf.len() {
+            break .Moved { n: at }
+        }
+        match web_fd_write_some(fd, buf, at) {
+            .Moved { n: n } => continue(at + n),
+            .Blocked => break .Moved { n: at },
+            _ => break .Failed,
+        }
+    }
+    match sent {
+        .Moved { n: n } => {
+            buf.consume(n)
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn web_watch_token(
+    mut poll: std.sys.Poller,
+    fd: i32,
+    raw: u64,
+    interest: std.sys.Interest,
+) -> bool needs { std.sys.Poll } {
+    let token = std.sys.Token { raw: raw }
+    try {
+        std.sys.Poll.modify(mut poll, fd, token, interest)?
+        true
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => {
+            try {
+                std.sys.Poll.register(mut poll, fd, token, interest)?
+                true
+            } catch {
+                std.sys.IoError { kind: _, path: _ } => false,
+            }
+        },
+    }
+}
+
+priv fn web_poll_unwatch(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll } {
+    std.sys.Poll.deregister(mut poll, fd) ?? ()
+}
+
+priv fn apply_client_watch(mut poll: std.sys.Poller, fd: i32, state: u8, has_out: bool) needs { std.sys.Poll } {
+    if state == ST_CLOSING {
+        if has_out {
+            let _ = web_watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Writable))
+        } else {
+            web_poll_unwatch(mut poll, fd)
+        }
+    } else if has_out {
+        let both = std.sys.Interest.of(.Readable).with(.Writable)
+        let _ = web_watch_token(mut poll, fd, fd.to_u64() + 1, both)
+    } else {
+        let _ = web_watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable))
+    }
+}
+
+priv fn web_upstream_token(fd: i32) -> u64 {
+    WEB_UPSTREAM_BASE + fd.to_u64() + 1
+}
+
+priv fn apply_upstream_watch(mut poll: std.sys.Poller, fd: i32, has_out: bool) needs { std.sys.Poll } {
+    let raw = web_upstream_token(fd)
+    if has_out {
+        let both = std.sys.Interest.of(.Readable).with(.Writable)
+        let _ = web_watch_token(mut poll, fd, raw, both)
+    } else {
+        let _ = web_watch_token(mut poll, fd, raw, std.sys.Interest.of(.Readable))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP responses and static files
+// ---------------------------------------------------------------------------
+
+priv fn queue_http(
+    mut c: WebConn,
+    status: u16,
+    reason: str,
+    body: [u8],
+    content_type: Option<str>,
+    extra: [str],
+    head_only: bool,
+) {
+    c.outbox.push_str("HTTP/1.1 ")
+    c.outbox.push_u64(status.to_u64())
+    c.outbox.push_str(" ")
+    c.outbox.push_str(reason)
+    c.outbox.push_str("\r\n")
+    c.outbox.push_str("Connection: close\r\n")
+    c.outbox.push_str("Content-Length: ")
+    c.outbox.push_u64(body.len())
+    c.outbox.push_str("\r\n")
+    if content_type is .Some(ct) {
+        c.outbox.push_str("Content-Type: ")
+        c.outbox.push_str(ct)
+        c.outbox.push_str("\r\n")
+    }
+    for i in 0..extra.len() {
+        c.outbox.push_str(extra[i])
+        c.outbox.push_str("\r\n")
+    }
+    c.outbox.push_str("\r\n")
+    if !head_only {
+        c.outbox.push_bytes(body)
+    }
+}
+
+priv fn queue_simple(mut c: WebConn, status: u16, reason: str, body: [u8]) {
+    let extra: Vec<str> = Vec.new()
+    extra.push("X-Content-Type-Options: nosniff")
+    queue_http(mut c, status, reason, body, .Some("text/plain; charset=utf-8"), extra, false)
+    c.state = ST_CLOSING
+}
+
+priv fn serve_static_file(
+    mut c: WebConn,
+    rel: str,
+    data: [u8],
+    is_root: bool,
+    is_head: bool,
+) {
+    let extra: Vec<str> = Vec.new()
+    if rel == "index.html" || rel.ends_with("/index.html") {
+        extra.push("Cache-Control: no-cache")
+    } else if rel.starts_with("assets/") {
+        extra.push("Cache-Control: public, max-age=31536000, immutable")
+    } else if rel == "croc-download-sw.js" || rel == "croc-ssh-worker.js" {
+        extra.push("Cache-Control: no-cache")
+    }
+    if is_root {
+        extra.push("Vary: User-Agent")
+    }
+    let ct = Web.content_type_for(rel)
+    queue_http(mut c, 200u16, "OK", data, .Some(ct), extra, is_head)
+}
+
+priv fn serve_index(mut c: WebConn, dist: str, is_root: bool, is_head: bool) needs { std.sys.Fs } {
+    let idx_opt = read_file(std.path.join(dist, "index.html"))
+    match idx_opt {
+        .Some(data) => serve_static_file(mut c, "index.html", data, is_root, is_head),
+        .None => queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n"),
+    }
+}
+
+priv fn serve_shell_page(mut c: WebConn, dist: str, is_head: bool) needs { std.sys.Fs } {
+    let idx_opt = read_file(std.path.join(dist, "index.html"))
+    match idx_opt {
+        .Some(data) => {
+            let extra: Vec<str> = Vec.new()
+            extra.push("Cache-Control: no-store")
+            extra.push("Referrer-Policy: no-referrer")
+            queue_http(mut c, 200u16, "OK", data, .Some("text/html; charset=utf-8"), extra, is_head)
+        },
+        .None => queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n"),
+    }
+}
+
+priv fn handle_static(mut c: WebConn, req: HttpRequest, opts: WebOptions) needs { std.sys.Fs } {
+    let is_head = req.method == "HEAD"
+    if req.method != "GET" && !is_head {
+        queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
+        return
+    }
+    if req.path == "/s" || req.path.starts_with("/s/") {
+        serve_shell_page(mut c, opts.dist, is_head)
+        c.state = ST_CLOSING
+        return
+    }
+    if req.path == "/" {
+        let ua_opt = req_header(req.headers, "user-agent")
+        if ua_opt is .Some(ua_raw) {
+            let ua = std.text.lower(std.text.trim(ua_raw))
+            if ua.starts_with("curl/") || ua.starts_with("wget/") {
+                let def_opt = read_file(std.path.join(opts.dist, "default.txt"))
+                if def_opt is .Some(def_body) {
+                    let extra: Vec<str> = Vec.new()
+                    extra.push("Cache-Control: no-store")
+                    extra.push("X-Content-Type-Options: nosniff")
+                    extra.push("Vary: User-Agent")
+                    queue_http(mut c, 200u16, "OK", def_body, .Some("text/plain; charset=utf-8"), extra, is_head)
+                    c.state = ST_CLOSING
+                    return
+                }
+            }
+        }
+    }
+    let rel_opt = Web.static_rel_path(req.path)
+    let .Some(rel) = rel_opt else {
+        queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n")
+        return
+    }
+    if rel.len() > 0 {
+        let full = std.path.join(opts.dist, rel)
+        let data_opt = read_file(full)
+        if data_opt is .Some(data) {
+            serve_static_file(mut c, rel, data, req.path == "/", is_head)
+            c.state = ST_CLOSING
+            return
+        }
+        let dir = is_directory(full)
+        // Directories (and extensionless paths with a directory-index file) serve their index.html.
+        if dir || !Web.has_extension(rel) {
+            let idx_file = std.path.join(full, "index.html")
+            let idx_opt = read_file(idx_file)
+            if idx_opt is .Some(idx_data) {
+                let idx_rel: str = std.text.with_capacity(rel.len() + 12)
+                idx_rel.push(rel)
+                idx_rel.push("/index.html")
+                serve_static_file(mut c, idx_rel, idx_data, false, is_head)
+                c.state = ST_CLOSING
+                return
+            }
+        }
+        if Web.static_missing_is_spa(rel, dir) {
+            serve_index(mut c, opts.dist, req.path == "/", is_head)
+        } else {
+            queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n")
+        }
+    } else {
+        serve_index(mut c, opts.dist, req.path == "/", is_head)
+    }
+    c.state = ST_CLOSING
+}
+
+// ---------------------------------------------------------------------------
+// HTTP routing and /ws upgrade
+// ---------------------------------------------------------------------------
+
+priv fn find_header_end(buf: std.bytes.Bytes) -> Option<u64> {
+    if buf.len() < 4 {
+        return .None
+    }
+    let limit = buf.len() - 3
+    for i in 0..limit {
+        if buf.byte(i) == 13u8 && buf.byte(i + 1) == 10u8 && buf.byte(i + 2) == 13u8 && buf.byte(i + 3) == 10u8 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn close_payload(code: u16) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(2)
+    b.push_u16_be(code)
+    b.into_vec()
+}
+
+priv fn drop_upstream(mut s: WebServer, mut poll: std.sys.Poller, up: i32) needs { std.sys.Net, std.sys.Poll } {
+    if up >= 0 {
+        let _ = s.upstream_owner.remove(up)
+        web_poll_unwatch(mut poll, up)
+        web_close_fd(up)
+    }
+}
+
+priv fn start_close(mut s: WebServer, mut poll: std.sys.Poller, mut c: WebConn, code: u16) needs { std.sys.Net, std.sys.Poll } {
+    if c.state != ST_CLOSING {
+        if c.state == ST_WS {
+            let payload = close_payload(code)
+            let frame = Web.ws_encode(8u8, payload, true)
+            c.outbox.push_bytes(frame)
+        }
+        c.state = ST_CLOSING
+        c.up_out.clear()
+    }
+    if c.upstream_fd >= 0 {
+        drop_upstream(mut s, mut poll, c.upstream_fd)
+        c.upstream_fd = -1
+    }
+}
+
+priv fn finalize_client(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.sys.Net, std.sys.Poll } {
+    if c.upstream_fd >= 0 {
+        drop_upstream(mut s, mut poll, c.upstream_fd)
+        c.upstream_fd = -1
+    }
+    web_poll_unwatch(mut poll, fd)
+    web_close_fd(fd)
+}
+
+priv fn handle_ws_request(
+    mut s: WebServer,
+    mut poll: std.sys.Poller,
+    fd: i32,
+    mut c: WebConn,
+    req: HttpRequest,
+    opts: WebOptions,
+) needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } {
+    let params = Web.parse_query(req.query)
+    let target_opt = Web.resolve_ws_target(opts, params)
+    let .Some(target) = target_opt else {
+        queue_simple(mut c, 403u16, "Forbidden", b"relay address or port is not allowed\n")
+        return
+    }
+    let origin_opt = req_header(req.headers, "origin")
+    if origin_opt is .Some(origin) {
+        let host = if req_header(req.headers, "host") is .Some(h) {
+            h
+        } else {
+            ""
+        }
+        if !Web.origin_allowed(origin, host, opts.public_host, opts.public_port) {
+            queue_simple(mut c, 403u16, "Forbidden", b"request origin is not authorized\n")
+            return
+        }
+    }
+    let up_opt = dial_upstream(target.host, target.port)
+    let .Some(up_fd) = up_opt else {
+        queue_simple(mut c, 502u16, "Bad Gateway", b"relay is unavailable\n")
+        return
+    }
+    let upgrade_opt = req_header(req.headers, "upgrade")
+    let connection_opt = req_header(req.headers, "connection")
+    let key_opt = req_header(req.headers, "sec-websocket-key")
+    let version_opt = req_header(req.headers, "sec-websocket-version")
+    let upgrade_ok = if upgrade_opt is .Some(u) {
+        std.text.lower(u).contains("websocket")
+    } else {
+        false
+    }
+    let connection_ok = if connection_opt is .Some(v) {
+        std.text.lower(v).contains("upgrade")
+    } else {
+        false
+    }
+    if !upgrade_ok || !connection_ok {
+        web_close_fd(up_fd)
+        queue_simple(mut c, 426u16, "Upgrade Required", b"websocket upgrade required\n")
+        return
+    }
+    let key_valid = if key_opt is .Some(k) {
+        std.text.trim(k).len() > 0
+    } else {
+        false
+    }
+    let version_ok = if version_opt is .Some(v) {
+        std.text.trim(v) == "13"
+    } else {
+        false
+    }
+    if !key_valid || !version_ok {
+        web_close_fd(up_fd)
+        queue_simple(mut c, 400u16, "Bad Request", b"bad websocket handshake\n")
+        return
+    }
+    let key = if key_opt is .Some(k) {
+        std.text.trim(k).clone()
+    } else {
+        ""
+    }
+    let accept = Web.ws_accept_key(key)
+    c.outbox.push_str("HTTP/1.1 101 Switching Protocols\r\n")
+    c.outbox.push_str("Upgrade: websocket\r\n")
+    c.outbox.push_str("Connection: Upgrade\r\n")
+    c.outbox.push_str("Sec-WebSocket-Accept: ")
+    c.outbox.push_str(accept)
+    c.outbox.push_str("\r\n\r\n")
+    c.upstream_fd = up_fd
+    c.ws_frag = 0
+    c.ping_counter = 0
+    c.next_ping = std.sys.Clock.now() + WS_PING_NS
+    c.state = ST_WS
+    s.upstream_owner.insert(up_fd, fd)
+    let watched = web_watch_token(mut poll, up_fd, web_upstream_token(up_fd), std.sys.Interest.of(.Readable))
+    if !watched {
+        let _ = s.upstream_owner.remove(up_fd)
+        web_close_fd(up_fd)
+        c.upstream_fd = -1
+        c.state = ST_CLOSING
+    }
+}
+
+priv fn route_request(
+    mut s: WebServer,
+    mut poll: std.sys.Poller,
+    fd: i32,
+    mut c: WebConn,
+    req: HttpRequest,
+) needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+    let opts = s.opts.clone()
+    if req.path == "/healthz" {
+        if req.method != "GET" && req.method != "HEAD" {
+            queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
+            return
+        }
+        let extra: Vec<str> = Vec.new()
+        queue_http(mut c, 200u16, "OK", b"ok\n", .Some("text/plain; charset=utf-8"), extra, req.method == "HEAD")
+        c.state = ST_CLOSING
+        return
+    }
+    if req.path == "/config.js" {
+        if req.method != "GET" && req.method != "HEAD" {
+            queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
+            return
+        }
+        let body = Web.config_js(opts.relays, opts.password)
+        let bytes = std.bytes.of_str(body)
+        let extra: Vec<str> = Vec.new()
+        extra.push("Cache-Control: no-store")
+        extra.push("X-Content-Type-Options: nosniff")
+        queue_http(mut c, 200u16, "OK", bytes, .Some("text/javascript; charset=utf-8"), extra, req.method == "HEAD")
+        c.state = ST_CLOSING
+        return
+    }
+    if req.path == "/ws" {
+        if req.method != "GET" {
+            queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
+            return
+        }
+        handle_ws_request(mut s, mut poll, fd, mut c, req, opts)
+        return
+    }
+    handle_static(mut c, req, opts)
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket bridge
+// ---------------------------------------------------------------------------
+
+priv fn handle_ws_frames(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.sys.Net, std.sys.Poll } {
+    let count: u64 = 0
+    while c.state == ST_WS && count < 256 {
+        count += 1
+        match Web.ws_parse(mut c.inbuf, WS_MAX_PAYLOAD) {
+            .More => break,
+            .Bad { code } => {
+                start_close(mut s, mut poll, mut c, code)
+                break
+            },
+            .Frame(frame) => {
+                let opcode = frame.opcode
+                let fin = frame.fin
+                let payload = frame.payload
+                if opcode == 0u8 {
+                    if c.ws_frag != 2u8 {
+                        start_close(mut s, mut poll, mut c, 1002u16)
+                        break
+                    }
+                    if c.up_out.len() + payload.len() > WS_MAX_PAYLOAD {
+                        start_close(mut s, mut poll, mut c, 1009u16)
+                        break
+                    }
+                    c.up_out.push_bytes(payload)
+                    if fin {
+                        c.ws_frag = 0
+                    }
+                } else if opcode == 1u8 {
+                    start_close(mut s, mut poll, mut c, 1003u16)
+                    break
+                } else if opcode == 2u8 {
+                    if c.ws_frag != 0u8 {
+                        start_close(mut s, mut poll, mut c, 1002u16)
+                        break
+                    }
+                    if c.up_out.len() + payload.len() > WS_MAX_PAYLOAD {
+                        start_close(mut s, mut poll, mut c, 1009u16)
+                        break
+                    }
+                    if !fin {
+                        c.ws_frag = 2u8
+                    }
+                    c.up_out.push_bytes(payload)
+                } else if opcode == 8u8 {
+                    start_close(mut s, mut poll, mut c, 1000u16)
+                    break
+                } else if opcode == 9u8 {
+                    let pong = Web.ws_encode(10u8, payload, true)
+                    c.outbox.push_bytes(pong)
+                } else if opcode == 10u8 {
+                    // pong: ignored
+                } else {
+                    start_close(mut s, mut poll, mut c, 1002u16)
+                    break
+                }
+            },
+        }
+    }
+}
+
+priv fn process_client_input(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+    if c.state == ST_HTTP {
+        let end_opt = find_header_end(c.inbuf)
+        let .Some(end) = end_opt else {
+            if c.inbuf.len() > WS_HEADER_MAX {
+                queue_simple(mut c, 431u16, "Request Header Fields Too Large", b"request header too large\n")
+            }
+            return
+        }
+        if end > WS_HEADER_MAX {
+            queue_simple(mut c, 431u16, "Request Header Fields Too Large", b"request header too large\n")
+            return
+        }
+        let head_bytes = c.inbuf.view_range(0, end)
+        let head_text: str = std.text.from_utf8_slice(head_bytes) catch {
+            std.Malformed { .. } => {
+                c.inbuf.consume(end + 4)
+                queue_simple(mut c, 400u16, "Bad Request", b"bad request\n")
+                return
+            },
+        }
+        c.inbuf.consume(end + 4)
+        let req_opt = Web.parse_head(head_text)
+        let .Some(req) = req_opt else {
+            queue_simple(mut c, 400u16, "Bad Request", b"bad request\n")
+            return
+        }
+        route_request(mut s, mut poll, fd, mut c, req)
+    }
+    if c.state == ST_WS {
+        handle_ws_frames(mut s, mut poll, fd, mut c)
+    }
+}
+
+priv fn finish_client_io(
+    mut s: WebServer,
+    mut poll: std.sys.Poller,
+    owner_fd: i32,
+    mut c: WebConn,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    if c.outbox.len() > 0 {
+        if !flush_bytes(owner_fd, mut c.outbox) {
+            finalize_client(mut s, mut poll, owner_fd, mut c)
+            return false
+        }
+    }
+    if c.state == ST_CLOSING && c.outbox.len() == 0 {
+        finalize_client(mut s, mut poll, owner_fd, mut c)
+        return false
+    }
+    apply_client_watch(mut poll, owner_fd, c.state, c.outbox.len() > 0)
+    if c.upstream_fd >= 0 {
+        apply_upstream_watch(mut poll, c.upstream_fd, c.up_out.len() > 0)
+    }
+    true
+}
+
+priv fn on_client_event(
+    mut s: WebServer,
+    mut poll: std.sys.Poller,
+    fd: i32,
+    readable: bool,
+    writable: bool,
+    dead: bool,
+) needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+    if !s.sessions.contains(fd) {
+        return
+    }
+    let held = s.sessions.remove(fd)
+    let .Some(c) = held else {
+        return
+    }
+    if writable && c.outbox.len() > 0 {
+        if !flush_bytes(fd, mut c.outbox) {
+            finalize_client(mut s, mut poll, fd, mut c)
+            return
+        }
+    }
+    if readable && c.state != ST_CLOSING {
+        let reads: u64 = 0
+        while reads < 4 {
+            reads += 1
+            match web_fd_read_some(fd, mut c.inbuf, 65536) {
+                .Moved { n: _ } => {},
+                .Blocked => break,
+                .Ended => {
+                    start_close(mut s, mut poll, mut c, 1000u16)
+                    break
+                },
+                .Failed => {
+                    start_close(mut s, mut poll, mut c, 1000u16)
+                    break
+                },
+            }
+        }
+        if c.state == ST_HTTP || c.state == ST_WS {
+            process_client_input(mut s, mut poll, fd, mut c)
+        }
+    }
+    if dead && c.state != ST_CLOSING {
+        start_close(mut s, mut poll, mut c, 1000u16)
+    }
+    if c.upstream_fd >= 0 && c.up_out.len() > 0 {
+        if !flush_bytes(c.upstream_fd, mut c.up_out) {
+            start_close(mut s, mut poll, mut c, 1000u16)
+        }
+    }
+    let alive = finish_client_io(mut s, mut poll, fd, mut c)
+    if alive {
+        s.sessions.insert(fd, move c)
+    }
+}
+
+priv fn on_upstream_event(
+    mut s: WebServer,
+    mut poll: std.sys.Poller,
+    up_fd: i32,
+    owner_fd: i32,
+    readable: bool,
+    writable: bool,
+    dead: bool,
+) needs { std.sys.Net, std.sys.Poll } {
+    if !s.sessions.contains(owner_fd) || !s.upstream_owner.contains(up_fd) {
+        let _ = s.upstream_owner.remove(up_fd)
+        web_poll_unwatch(mut poll, up_fd)
+        web_close_fd(up_fd)
+        return
+    }
+    let held = s.sessions.remove(owner_fd)
+    let .Some(c) = held else {
+        return
+    }
+    if writable && c.up_out.len() > 0 {
+        if !flush_bytes(up_fd, mut c.up_out) {
+            start_close(mut s, mut poll, mut c, 1000u16)
+            let alive = finish_client_io(mut s, mut poll, owner_fd, mut c)
+            if alive {
+                s.sessions.insert(owner_fd, move c)
+            }
+            return
+        }
+    }
+    let closing: bool = false
+    if readable && c.state != ST_CLOSING {
+        let tmp = std.bytes.Bytes.with_capacity(65536)
+        let reads: u64 = 0
+        while reads < 4 {
+            reads += 1
+            tmp.clear()
+            match web_fd_read_some(up_fd, mut tmp, 65536) {
+                .Moved { n: _ } => {
+                    if tmp.len() > 0 {
+                        let frame = Web.ws_encode(2u8, tmp.view_of(), true)
+                        c.outbox.push_bytes(frame)
+                    }
+                },
+                .Blocked => break,
+                .Ended => {
+                    closing = true
+                    break
+                },
+                .Failed => {
+                    closing = true
+                    break
+                },
+            }
+        }
+    }
+    if closing && c.state != ST_CLOSING {
+        start_close(mut s, mut poll, mut c, 1000u16)
+    }
+    if dead && c.state != ST_CLOSING {
+        start_close(mut s, mut poll, mut c, 1000u16)
+    }
+    let alive = finish_client_io(mut s, mut poll, owner_fd, mut c)
+    if alive {
+        s.sessions.insert(owner_fd, move c)
+    }
+}
+
+priv fn tick_pings(mut s: WebServer, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let fds: Vec<i32> = Vec.new()
+    for fd in s.sessions.keys_view() {
+        fds.push(fd)
+    }
+    for i in 0..fds.len() {
+        let fd = fds[i]
+        if !s.sessions.contains(fd) {
+            continue
+        }
+        let held = s.sessions.remove(fd)
+        if held is .Some(c) {
+            if c.state == ST_WS && now >= c.next_ping {
+                let payload = std.bytes.Bytes.with_capacity(8)
+                payload.push_u64_be(c.ping_counter)
+                c.ping_counter += 1
+                let frame = Web.ws_encode(9u8, payload.view_of(), true)
+                c.outbox.push_bytes(frame)
+                c.next_ping = now + WS_PING_NS
+                if !flush_bytes(fd, mut c.outbox) {
+                    finalize_client(mut s, mut poll, fd, mut c)
+                    continue
+                }
+                apply_client_watch(mut poll, fd, c.state, c.outbox.len() > 0)
+                s.sessions.insert(fd, move c)
+            } else {
+                s.sessions.insert(fd, move c)
+            }
+        }
+    }
+}
+
+priv fn web_accept_all(mut s: WebServer, mut poll: std.sys.Poller, listener: i32) needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        let l = std.os.from_raw(listener)
+        let next: Option<std.os.Fd> = try {
+            Option.Some(std.sys.Net.accept_nonblocking(l)?)
+        } catch {
+            std.sys.IoError { kind: _, path: _ } => .None,
+        }
+        let _ = std.os.into_raw(move l)
+        match next {
+            .None => break,
+            .Some(client) => {
+                let fd = std.os.into_raw(move client)
+                if web_watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable)) {
+                    s.sessions.insert(fd, WebConn.new())
+                } else {
+                    web_close_fd(fd)
+                }
+                continue
+            },
+        }
+    }
+}
+
+/// Serve the croc-web compatible site, `/config.js`, `/healthz` and `/ws` bridge.
+pub fn Web.serve(opts: WebOptions) -> () needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let bind_opt = resolve_host_opt(opts.bind_host, opts.bind_port)
+    let .Some(bind_addr) = bind_opt else {
+        fail std.sys.io(std.sys.IoKind.Invalid, opts.bind_host)
+    }
+    let listener = std.sys.Net.listen(bind_addr, std.sys.ListenOptions {})?
+    let nonblock_ok = try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        true
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => false,
+    }
+    if !nonblock_ok {
+        std.sys.Net.close_quiet(move listener)
+        fail std.sys.io(std.sys.IoKind.Invalid, "nonblocking")
+    }
+    let listener_raw = std.os.into_raw(move listener)
+    let poll = std.sys.Poll.open()?
+    let s = WebServer { opts: opts.clone(), sessions: Map.new<i32, WebConn>(), upstream_owner: Map.new<i32, i32>() }
+    let watched = web_watch_token(mut poll, listener_raw, WEB_LISTENER_BASE, std.sys.Interest.of(.Readable))
+    if !watched {
+        web_close_fd(listener_raw)
+        std.sys.Poll.close(mut poll) ?? ()
+        fail std.sys.io(std.sys.IoKind.Invalid, "listener poll")
+    }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    loop {
+        let wait_failed: bool = try {
+            let _ = std.sys.Poll.wait(mut poll, mut events, .Some(100000000))?
+            false
+        } catch {
+            std.sys.IoError { kind: _, path: _ } => true,
+        }
+        if wait_failed {
+            break
+        }
+        for i in 0..events.len() {
+            let ev = events[i]
+            let raw = ev.token.raw
+            if raw == WEB_LISTENER_BASE {
+                web_accept_all(mut s, mut poll, listener_raw)
+            } else if raw >= WEB_UPSTREAM_BASE {
+                let fd = (raw - WEB_UPSTREAM_BASE - 1).to_i32()
+                let owner_opt = s.upstream_owner.lookup(fd)
+                if owner_opt is .Some(owner) {
+                    on_upstream_event(mut s, mut poll, fd, owner, ev.readable, ev.writable, ev.hangup || ev.error)
+                }
+            } else if raw > 0 {
+                let fd = (raw - 1).to_i32()
+                if s.sessions.contains(fd) {
+                    on_client_event(mut s, mut poll, fd, ev.readable, ev.writable, ev.hangup || ev.error)
+                }
+            }
+        }
+        tick_pings(mut s, mut poll, std.sys.Clock.now())
+    }
+}
