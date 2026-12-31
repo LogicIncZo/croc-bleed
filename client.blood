@@ -1,0 +1,1155 @@
+namespace croc_bleed
+
+/// Why a peer transfer failed.
+@derive(Eq, Show, Copy)
+pub enum TransferError {
+    Usage,
+    Io,
+    Frame,
+    Relay,
+    Protocol,
+    Crypto,
+    Hash,
+    BadPath,
+    File,
+    Refused,
+    Dns,
+    Random,
+    Decompress,
+}
+
+/// Why a data chunk failed to encode or decode.
+@derive(Eq, Show, Copy)
+pub enum ChunkError {
+    BadLength,
+    BadTag,
+    Crypto,
+    Decompress,
+    Random,
+}
+
+/// The two confirmation tags and traffic key derived from one PAKE exchange.
+@derive(Eq, Show)
+pub struct PeerKeys {
+    pub traffic_key: [u8; 32],
+    pub confirm_a: [u8; 32],
+    pub confirm_b: [u8; 32],
+}
+
+/// The result of the peer PAKE handshake.
+pub struct PeerSession {
+    pub key: [u8; 32],
+    pub initiator_message: Vec<u8>,
+}
+
+/// One file entry in the sender's `fileinfo` message.
+@derive(std.Json)
+pub struct FileInfo {
+    pub n: str = ""
+    pub fr: str = ""
+    pub h: str = ""
+    pub s: u64 = 0
+    pub md: u64 = 0
+    pub p: bool = false
+    @std.Json(omit_empty) pub fs: str = ""
+    @std.Json(omit_empty) pub m: str = ""
+    @std.Json(omit_empty) pub c: Option<bool> = .None
+    @std.Json(omit_empty) pub e: Option<bool> = .None
+    @std.Json(omit_empty) pub sy: str = ""
+    @std.Json(omit_empty) pub tf: Option<bool> = .None
+    @std.Json(omit_empty) pub ig: Option<bool> = .None
+}
+
+/// The sender's `fileinfo` payload, with Go's JSON field names.
+@derive(std.Json)
+pub struct SenderInfo {
+    @std.Json(rename: "FilesToTransfer") pub files_to_transfer: Vec<FileInfo> = []
+    @std.Json(rename: "EmptyFoldersToTransfer", omit_empty) pub empty_folders_to_transfer: Option<Vec<FileInfo>> = .None
+    @std.Json(rename: "TotalNumberFolders") pub total_number_folders: u64 = 0
+    @std.Json(rename: "MachineID") pub machine_id: str = ""
+    @std.Json(rename: "Ask") pub ask: bool = false
+    @std.Json(rename: "SendingText") pub sending_text: bool = false
+    @std.Json(rename: "NoCompress") pub no_compress: bool = false
+    @std.Json(rename: "HashAlgorithm") pub hash_algorithm: str = ""
+    @std.Json(rename: "ReconnectVersion") pub reconnect_version: u64 = 0
+}
+
+/// The receiver's `recipientready` payload, with Go's JSON field names.
+@derive(std.Json)
+pub struct RemoteFileRequest {
+    @std.Json(rename: "CurrentFileChunkRanges") pub current_file_chunk_ranges: Option<Vec<u64>> = .None
+    @std.Json(rename: "FilesToTransferCurrentNum") pub files_to_transfer_current_num: u64 = 0
+    @std.Json(rename: "MachineID") pub machine_id: str = ""
+    @std.Json(rename: "ReconnectVersion") pub reconnect_version: u64 = 0
+}
+
+/// JSON shape of the legacy local-IP probe (`pake1` / `pake2`).
+@derive(std.Json)
+priv struct ProbeMsg {
+    @std.Json(rename: "Bytes") bytes: str = ""
+    @std.Json(rename: "Bytes2") bytes2: Option<str> = .None
+    @std.Json(rename: "Kind") kind: str = ""
+    @std.Json(rename: "Version") version: u64 = 0
+    @std.Json(rename: "Curve") curve: str = ""
+}
+
+/// Name of the single file accepted by one `recipientready` message.
+priv struct PreparedFile {
+    blob: Vec<u8>,
+    name: str,
+}
+
+priv fn to_arr32(data: [u8]) -> [u8; 32] {
+    assert(data.len() == 32)
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 {
+        out[i] = data[i]
+    }
+    out
+}
+
+pub fn bytes32_vec(data: [u8; 32]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(32)
+    out.push_bytes(data)
+    out
+}
+
+priv fn append_field(mut b: std.bytes.Bytes, data: [u8]) {
+    b.push_u64_le(data.len())
+    b.push_bytes(data)
+}
+
+priv fn append_text(mut b: std.bytes.Bytes, text: str) {
+    let raw = std.bytes.of_str(text)
+    append_field(mut b, raw)
+}
+
+priv fn version_bytes() -> Vec<u8> {
+    let v: Vec<u8> = [2, 0, 0, 0, 0, 0, 0, 0]
+    v
+}
+
+priv fn participant_for(purpose: str, room: str, role: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    append_text(mut out, "croc/spake2/participant/v2")
+    let ver = version_bytes()
+    append_field(mut out, ver)
+    append_text(mut out, purpose)
+    append_text(mut out, room)
+    append_text(mut out, role)
+    out.into_vec()
+}
+
+/// Identity-bound participant bytes: `frame(domain, u64le(2), purpose, room, role)`.
+pub fn participant_id(room: str, role: str) -> Vec<u8> {
+    participant_for("peer-transfer", room, role)
+}
+
+priv fn channel_transcript_for(
+    purpose: str,
+    room: str,
+    initiator: [u8],
+    responder: [u8],
+    salt: [u8],
+) -> Vec<u8> {
+    let id_a = participant_for(purpose, room, "receiver")
+    let id_b = participant_for(purpose, room, "sender")
+    let out = std.bytes.Bytes.new()
+    append_text(mut out, "croc/spake2/channel/v2")
+    let ver = version_bytes()
+    append_field(mut out, ver)
+    append_text(mut out, purpose)
+    append_text(mut out, room)
+    append_text(mut out, "p384")
+    append_field(mut out, id_a)
+    append_field(mut out, id_b)
+    append_field(mut out, initiator)
+    append_field(mut out, responder)
+    append_field(mut out, salt)
+    out.into_vec()
+}
+
+/// HKDF info transcript binding both identities, both PAKE messages and the salt.
+priv fn channel_transcript(
+    room: str,
+    initiator: [u8],
+    responder: [u8],
+    salt: [u8],
+) -> Vec<u8> {
+    channel_transcript_for("peer-transfer", room, initiator, responder, salt)
+}
+
+priv fn derive_peer_keys_for(
+    purpose: str,
+    session_key: [u8],
+    salt: [u8],
+    room: str,
+    initiator: [u8],
+    responder: [u8],
+) -> PeerKeys fails { std.crypto.HkdfError } {
+    assert(session_key.len() == 32)
+    assert(salt.len() == 32)
+    let transcript = channel_transcript_for(purpose, room, initiator, responder, salt)
+    let prk = std.crypto.hkdf_sha256_extract(salt, session_key)
+    let okm = std.crypto.hkdf_sha256_expand(prk, transcript, 96)?
+    let confirm_a = std.crypto.hmac_sha256(okm[32..64], transcript)
+    let confirm_b = std.crypto.hmac_sha256(okm[64..96], transcript)
+    PeerKeys {
+        traffic_key: to_arr32(okm[0..32]),
+        confirm_a,
+        confirm_b,
+    }
+}
+
+/// Derive traffic key and confirmation tags from the PAKE session key.
+pub fn derive_peer_keys(
+    session_key: [u8],
+    salt: [u8],
+    room: str,
+    initiator: [u8],
+    responder: [u8],
+) -> PeerKeys fails { std.crypto.HkdfError } {
+    derive_peer_keys_for("peer-transfer", session_key, salt, room, initiator, responder)?
+}
+
+priv fn eq_ct(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let diff: u8 = 0
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i]
+    }
+    diff == 0
+}
+
+/// Big-endian 8-byte XXH64 digest of `data`, seed 0.
+pub fn xxh64_digest(data: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u64_be(std.hash.xxh64(data, 0))
+    out.into_vec()
+}
+
+/// Standard base64 of the big-endian 8-byte XXH64 digest.
+pub fn xxh64_base64(data: [u8]) -> str {
+    let d = xxh64_digest(data)
+    std.enc.base64_str(d, .Standard)
+}
+
+/// True when `data` hashes to the standard-base64 big-endian XXH64 in `expected_b64`.
+pub fn verify_xxh64(data: [u8], expected_b64: str) -> bool {
+    let expected: Vec<u8> = std.enc.base64_decode_vec(expected_b64, .Standard) catch {
+        std.Malformed { .. } => return false,
+    }
+    if expected.len() != 8 {
+        return false
+    }
+    let actual = xxh64_digest(data)
+    if actual.len() != 8 {
+        return false
+    }
+    for i in 0..8 {
+        if actual[i] != expected[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Build the `FileInfo` for a named file value.
+pub fn make_file_info(name: str, data: [u8]) -> FileInfo {
+    FileInfo {
+        n: name.clone(),
+        fr: "./",
+        h: xxh64_base64(data),
+        s: data.len(),
+        md: 420,
+        p: true,
+    }
+}
+
+/// Build the `SenderInfo` sent in the `fileinfo` message.
+pub fn build_sender_info(move files: Vec<FileInfo>, no_compress: bool) -> SenderInfo {
+    SenderInfo {
+        files_to_transfer: files,
+        total_number_folders: 0,
+        machine_id: "blood",
+        ask: false,
+        sending_text: false,
+        no_compress: no_compress,
+        hash_algorithm: "xxhash",
+        reconnect_version: 0,
+    }
+}
+
+/// Chunk plaintext: u64 LE absolute offset followed by file bytes.
+pub fn chunk_plain(offset: u64, data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(8 + data.len())
+    let head = std.bytes.Bytes.new()
+    head.push_u64_le(offset)
+    out.push_bytes(head.view_of())
+    out.push_bytes(data)
+    out
+}
+
+/// Parse a chunk plaintext into its offset and file bytes.
+pub fn parse_chunk(plain: [u8]) -> (u64, Vec<u8>) fails { ChunkError } {
+    if plain.len() < 9 {
+        fail ChunkError.BadLength
+    }
+    let offset = std.bytes.load_u64_le(plain, 0)
+    let data: Vec<u8> = Vec.with_capacity<u8>(plain.len() - 8)
+    data.push_bytes(plain[8..plain.len()])
+    (offset, data)
+}
+
+priv fn seal_payload(
+    key: [u8; 32],
+    plain: [u8],
+) -> Vec<u8> needs { std.sys.Random } fails { ChunkError } {
+    let nonce: Vec<u8> = std.sys.Random.bytes(12) catch {
+        std.os.Errno { .. } => fail ChunkError.Random,
+    }
+    if nonce.len() != 12 {
+        fail ChunkError.Random
+    }
+    let sealed = std.bytes.Bytes.with_capacity(plain.len() + 16)
+    std.crypto.aes_gcm_seal(key, nonce, [], plain, mut sealed) catch {
+        std.crypto.AeadError.BadTag | std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong => fail ChunkError.Crypto,
+    }
+    let out = Vec.with_capacity<u8>(12 + sealed.len())
+    out.push_bytes(nonce)
+    out.push_bytes(sealed.view_of())
+    out
+}
+
+priv fn open_payload(key: [u8; 32], payload: [u8]) -> Vec<u8> fails { ChunkError } {
+    if payload.len() < 28 {
+        fail ChunkError.BadLength
+    }
+    let nonce: [u8] = payload[0..12]
+    let sealed: [u8] = payload[12..payload.len()]
+    let plain = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_open(key, nonce, [], sealed, mut plain) catch {
+        std.crypto.AeadError.BadTag | std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong => fail ChunkError.BadTag,
+    }
+    plain.into_vec()
+}
+
+/// Encode one encrypted chunk frame payload (optionally raw-deflating the plaintext).
+pub fn encode_chunk(
+    key: [u8; 32],
+    offset: u64,
+    data: [u8],
+    compressed: bool,
+) -> Vec<u8> needs { std.sys.Random } fails { ChunkError } {
+    let plain = chunk_plain(offset, data)
+    let body: Vec<u8> = if compressed {
+        std.compress.deflate.deflate(plain)
+    } else {
+        plain
+    }
+    seal_payload(key, body)?
+}
+
+/// Decode one encrypted chunk frame payload back into offset and file bytes.
+pub fn decode_chunk(
+    key: [u8; 32],
+    payload: [u8],
+    compressed: bool,
+) -> (u64, Vec<u8>) fails { ChunkError } {
+    let plain = open_payload(key, payload)?
+    let body: Vec<u8> = if compressed {
+        std.compress.deflate.inflate_raw(plain, 32776) catch {
+            std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated | std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch | std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary => fail ChunkError.Decompress,
+        }
+    } else {
+        plain
+    }
+    parse_chunk(body)?
+}
+
+/// Safe destination path under the current directory; `None` rejects traversal.
+pub fn safe_relative_path(fr: str, name: str) -> Option<str> {
+    if name.len() == 0 {
+        return .None
+    }
+    if fr.starts_with("/") || name.starts_with("/") {
+        return .None
+    }
+    if has_nul(fr) || has_nul(name) {
+        return .None
+    }
+    let parts: Vec<str> = Vec.new()
+    if !add_path_components(mut parts, fr) {
+        return .None
+    }
+    if !add_path_components(mut parts, name) {
+        return .None
+    }
+    if parts.len() == 0 {
+        return .None
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+priv fn has_nul(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) == 0u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn add_path_components(mut parts: Vec<str>, raw: str) -> bool {
+    let comps = raw.split("/")
+    for i in 0..comps.len() {
+        let comp = comps[i]
+        if comp.len() == 0 || comp == "." {
+            continue
+        }
+        if comp == ".." {
+            return false
+        }
+        for j in 0..comp.len() {
+            let b = comp.byte(j)
+            if b == 0u8 || b == 92u8 {
+                return false
+            }
+        }
+        parts.push(comp.clone())
+    }
+    true
+}
+
+/// Parse a decimal port in `0..=65535`.
+pub fn parse_u16(text: str) -> Option<u16> {
+    let p = text.trim()
+    if p.len() == 0 || p.len() > 5 {
+        return .None
+    }
+    let v: u64 = 0
+    for i in 0..p.len() {
+        let b = p.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        v = v * 10 + (b - '0').to_u64()
+    }
+    if v > 65535 {
+        return .None
+    }
+    .Some(v.to_u16())
+}
+
+/// Split `host:port` into its host and parsed port.
+pub fn split_host_port(addr: str) -> Option<(str, u16)> {
+    let parts = addr.split(":")
+    if parts.len() != 2 {
+        return .None
+    }
+    let host = parts[0].trim()
+    if host.len() == 0 {
+        return .None
+    }
+    let .Some(port) = parse_u16(parts[1]) else {
+        return .None
+    }
+    .Some((host.clone(), port))
+}
+
+/// Parse the comma-separated data-port banner from the relay handshake.
+pub fn parse_data_ports(banner: str) -> Vec<u16> {
+    let out: Vec<u16> = Vec.new()
+    let raw_ports = banner.split(",")
+    for i in 0..raw_ports.len() {
+        let p = raw_ports[i]
+        let .Some(port) = parse_u16(p) else {
+            continue
+        }
+        if port > 0 {
+            out.push(port)
+        }
+    }
+    out
+}
+
+priv fn decode_base64(text: str) -> Vec<u8> fails { TransferError } {
+    std.enc.base64_decode_vec(text, .Standard) catch {
+        std.Malformed { .. } => fail TransferError.Protocol,
+    }
+}
+
+priv fn utf8_bytes(data: [u8]) -> str fails { TransferError } {
+    std.text.from_utf8_slice(data) catch {
+        std.Malformed { .. } => fail TransferError.Protocol,
+    }
+}
+
+priv fn map_frame_error(err: FrameError) -> TransferError {
+    match err {
+        FrameError.Eof | FrameError.Truncated | FrameError.Io => TransferError.Frame,
+        FrameError.BadMagic | FrameError.TooLarge | FrameError.BadMessage => TransferError.Protocol,
+        FrameError.Decompress => TransferError.Decompress,
+        FrameError.Crypto => TransferError.Crypto,
+    }
+}
+
+priv fn map_chunk_error(err: ChunkError) -> TransferError {
+    match err {
+        ChunkError.BadLength | ChunkError.BadTag | ChunkError.Crypto => TransferError.Crypto,
+        ChunkError.Decompress => TransferError.Decompress,
+        ChunkError.Random => TransferError.Random,
+    }
+}
+
+priv fn send_msg_raw(
+    fd: std.os.Fd,
+    key: Option<[u8; 32]>,
+    msg: Message,
+) -> () needs { std.sys.Net, std.sys.Random } fails { TransferError } {
+    Frame.send_msg(fd, key, msg) catch {
+        std.sys.IoError { .. } => fail TransferError.Io,
+        std.os.Errno { .. } => fail TransferError.Random,
+        FrameError.Eof | FrameError.Truncated | FrameError.BadMagic | FrameError.TooLarge | FrameError.Io | FrameError.Decompress | FrameError.Crypto | FrameError.BadMessage => fail TransferError.Frame,
+    }
+}
+
+priv fn recv_msg_raw(fd: std.os.Fd, key: Option<[u8; 32]>) -> Message needs { std.sys.Net } fails { TransferError } {
+    Frame.recv_msg(fd, key) catch {
+        err => fail map_frame_error(err),
+    }
+}
+
+priv fn frame_read_raw(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> Vec<u8> needs { std.sys.Net } fails { TransferError } {
+    Frame.read(fd, mut buf) catch {
+        err => fail map_frame_error(err),
+    }
+}
+
+priv fn frame_write_raw(fd: std.os.Fd, payload: [u8]) -> () needs { std.sys.Net } fails { TransferError } {
+    Frame.write(fd, payload) catch {
+        std.sys.IoError { .. } => fail TransferError.Io,
+    }
+}
+
+priv fn write_data_frame(raw: i32, payload: [u8]) -> () needs { std.sys.Net } fails { TransferError } {
+    let fd = std.os.from_raw(raw)
+    let res: Result<(), std.sys.IoError> = try Frame.write(fd, payload)
+    let _ = std.os.into_raw(move fd)
+    match res {
+        .Ok(_) => (),
+        .Err(_) => fail TransferError.Io,
+    }
+}
+
+priv fn read_data_frame(raw: i32) -> Vec<u8> needs { std.sys.Net } fails { TransferError } {
+    let fd = std.os.from_raw(raw)
+    let buf = std.bytes.Bytes.new()
+    let res: Result<Vec<u8>, FrameError> = try Frame.read(fd, mut buf)
+    let _ = std.os.into_raw(move fd)
+    match res {
+        .Ok(v) => v,
+        .Err(e) => fail map_frame_error(e),
+    }
+}
+
+priv fn close_raws(raws: Vec<i32>) needs { std.sys.Net } {
+    for i in 0..raws.len() {
+        let fd = std.os.from_raw(raws[i])
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+priv fn resolve_addr(
+    host: str,
+    port: u16,
+) -> std.sys.SocketAddr needs { std.sys.Dns } fails { TransferError } {
+    if host == "localhost" {
+        return std.sys.SocketAddr.localhost(port)
+    }
+    let direct: Option<std.sys.SocketAddr> = try {
+        Option.Some(std.sys.SocketAddr.parse_ip(host, port)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    if direct is .Some(addr) {
+        return addr
+    }
+    let hosts = std.sys.Dns.resolve(host) catch {
+        std.sys.DnsError.InvalidHost { .. } | std.sys.DnsError.NotFound { .. } | std.sys.DnsError.TemporaryFailure { .. } | std.sys.DnsError.ServerFailure { .. } | std.sys.DnsError.OutOfMemory { .. } | std.sys.DnsError.Platform { .. } => fail TransferError.Dns,
+    }
+    if hosts.len() == 0 {
+        fail TransferError.Dns
+    }
+    let parsed: Option<std.sys.SocketAddr> = try {
+        Option.Some(std.sys.SocketAddr.parse_ip(hosts[0], port)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(addr) = parsed else {
+        fail TransferError.Dns
+    }
+    addr
+}
+
+priv fn connect_tcp(
+    host: str,
+    port: u16,
+) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { TransferError } {
+    let addr = resolve_addr(host, port)?
+    std.sys.Net.connect(addr, .None) catch {
+        std.sys.IoError { .. } => fail TransferError.Io,
+    }
+}
+
+priv fn dial_relay(
+    host: str,
+    port: u16,
+    relay_pass: str,
+    room: str,
+) -> (std.os.Fd, Vec<str>) needs { std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
+    let fd = connect_tcp(host, port)?
+    let parts = Relay.client_handshake(fd, relay_pass, room, "") catch {
+        RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
+            std.sys.Net.close_quiet(move fd)
+            fail TransferError.Relay
+        },
+    }
+    (fd, parts)
+}
+
+priv fn open_data_channels(
+    host: str,
+    ports: Vec<u16>,
+    relay_pass: str,
+    room: str,
+) -> Vec<i32> needs { std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
+    let raws: Vec<i32> = Vec.with_capacity(ports.len())
+    for i in 0..ports.len() {
+        let port = ports[i]
+        let chan_room = std.text.with_capacity(room.len() + 8)
+        chan_room.push(room)
+        chan_room.push("-")
+        chan_room.push_u64(i)
+        let fd = connect_tcp(host, port)?
+        let parts = Relay.client_handshake(fd, relay_pass, chan_room, "") catch {
+            RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
+                std.sys.Net.close_quiet(move fd)
+                close_raws(raws)
+                fail TransferError.Relay
+            },
+        }
+        let _ = parts
+        raws.push(std.os.into_raw(move fd))
+    }
+    raws
+}
+
+/// Receiver side of the peer PAKE handshake.
+pub fn receiver_handshake(
+    ctl: std.os.Fd,
+    passphrase: str,
+    room: str,
+) -> PeerSession needs { std.sys.Net, std.sys.Random } fails { TransferError } {
+    let pw = std.bytes.of_str(passphrase)
+    let id_a = participant_id(room, "receiver")
+    let id_b = participant_id(room, "sender")
+    let st0 = PakeState.init("p384", pw, 0, id_a, id_b, true, .None)
+    let a_str = st0.public_bytes()
+    let a_bytes = std.bytes.of_str(a_str)
+    let curve = std.bytes.of_str("p384")
+    send_msg_raw(ctl, .None, Message { t: "pake", v: 2, b: a_bytes.clone(), b2: curve, f: [] })?
+    let resp = recv_msg_raw(ctl, .None)?
+    if resp.t != "pake" || resp.v != 2 {
+        fail TransferError.Protocol
+    }
+    if resp.b.len() == 0 || resp.b2.len() != 32 {
+        fail TransferError.Protocol
+    }
+    let b_json = utf8_bytes(resp.b)?
+    let st1 = st0.update(b_json)
+    let session_key = st1.session_key()
+    if session_key.len() != 32 {
+        fail TransferError.Crypto
+    }
+    let keys = derive_peer_keys(session_key, resp.b2, room, a_bytes, resp.b) catch {
+        std.crypto.HkdfError.OutputTooLong => fail TransferError.Crypto,
+    }
+    send_msg_raw(ctl, .None, Message { t: "pake-confirm", v: 2, b: bytes32_vec(keys.confirm_a) })?
+    let conf = recv_msg_raw(ctl, .None)?
+    if conf.t != "pake-confirm" || conf.v != 2 {
+        fail TransferError.Protocol
+    }
+    if !eq_ct(conf.b, keys.confirm_b) {
+        fail TransferError.Crypto
+    }
+    PeerSession { key: keys.traffic_key, initiator_message: a_bytes }
+}
+
+/// Sender side of the peer PAKE handshake.
+pub fn sender_handshake(
+    ctl: std.os.Fd,
+    passphrase: str,
+    room: str,
+) -> PeerSession needs { std.sys.Net, std.sys.Random } fails { TransferError } {
+    let expected = std.bytes.of_str("handshake")
+    let mut_probe_key: Option<[u8; 32]> = .None
+    loop {
+        let hbuf = std.bytes.Bytes.new()
+        let hs = frame_read_raw(ctl, mut hbuf)?
+        if std.bytes.eq(hs, expected) {
+            break
+        }
+        if mut_probe_key is .Some(pk) {
+            let opened = open_payload(pk, hs) catch {
+                err => fail map_chunk_error(err),
+            }
+            if std.bytes.eq(opened, b"ips?") {
+                let reply = seal_payload(pk, b"[]") catch {
+                    err => fail map_chunk_error(err),
+                }
+                frame_write_raw(ctl, reply)?
+                continue
+            }
+            if std.bytes.eq(opened, expected) {
+                break
+            }
+            let inner = utf8_bytes(opened)?
+            if inner == "handshake" {
+                break
+            }
+            fail TransferError.Protocol
+        }
+        let probe_text = utf8_bytes(hs)?
+        let probe: ProbeMsg = std.json.decode<ProbeMsg>(probe_text) catch {
+            std.json.Bad { .. } => fail TransferError.Protocol,
+        }
+        if probe.kind != "pake1" || probe.version != 2 || probe.bytes.len() == 0 {
+            fail TransferError.Protocol
+        }
+        let init_bytes = decode_base64(probe.bytes)?
+        let init_json = utf8_bytes(init_bytes)?
+        let pw = std.bytes.of_str(passphrase)
+        let id_a = participant_for("local-ip-probe", room, "receiver")
+        let id_b = participant_for("local-ip-probe", room, "sender")
+        let st = PakeState.init("p384", pw, 1, id_a, id_b, true, .None)
+        let st1 = st.update(init_json)
+        let b_str = st1.public_bytes()
+        let b_bytes = std.bytes.of_str(b_str)
+        let session_key = st1.session_key()
+        let salt_vec: Vec<u8> = std.sys.Random.bytes(32) catch {
+            std.os.Errno { .. } => fail TransferError.Random,
+        }
+        if salt_vec.len() != 32 {
+            fail TransferError.Random
+        }
+        let keys = derive_peer_keys_for("local-ip-probe", session_key, salt_vec, room, init_bytes, b_bytes) catch {
+            std.crypto.HkdfError.OutputTooLong => fail TransferError.Crypto,
+        }
+        let reply = ProbeMsg {
+            bytes: std.enc.base64_str(b_bytes, .Standard),
+            bytes2: Option.Some(std.enc.base64_str(salt_vec, .Standard)),
+            kind: "pake2",
+            version: 2,
+            curve: "p384",
+        }
+        let reply_json = std.json.encode(reply)
+        frame_write_raw(ctl, std.bytes.of_str(reply_json))?
+        mut_probe_key = .Some(keys.traffic_key)
+    }
+    let offer = recv_msg_raw(ctl, .None)?
+    if offer.t != "pake" || offer.v != 2 {
+        fail TransferError.Protocol
+    }
+    let curve = utf8_bytes(offer.b2)?
+    if curve != "p384" || offer.b.len() == 0 {
+        fail TransferError.Protocol
+    }
+    let a_bytes = offer.b.clone()
+    let a_json = utf8_bytes(a_bytes)?
+    let pw = std.bytes.of_str(passphrase)
+    let id_a = participant_id(room, "receiver")
+    let id_b = participant_id(room, "sender")
+    let st0 = PakeState.init("p384", pw, 1, id_a, id_b, true, .None)
+    let st1 = st0.update(a_json)
+    let b_str = st1.public_bytes()
+    let b_bytes = std.bytes.of_str(b_str)
+    let session_key = st1.session_key()
+    if session_key.len() != 32 {
+        fail TransferError.Crypto
+    }
+    let salt_vec: Vec<u8> = std.sys.Random.bytes(32) catch {
+        std.os.Errno { .. } => fail TransferError.Random,
+    }
+    if salt_vec.len() != 32 {
+        fail TransferError.Random
+    }
+    let keys = derive_peer_keys(session_key, salt_vec, room, a_bytes, b_bytes) catch {
+        std.crypto.HkdfError.OutputTooLong => fail TransferError.Crypto,
+    }
+    send_msg_raw(ctl, .None, Message { t: "pake", v: 2, b: b_bytes, b2: salt_vec, f: [] })?
+    let conf = recv_msg_raw(ctl, .None)?
+    if conf.t != "pake-confirm" || conf.v != 2 {
+        fail TransferError.Protocol
+    }
+    if !eq_ct(conf.b, keys.confirm_a) {
+        fail TransferError.Crypto
+    }
+    send_msg_raw(ctl, .None, Message { t: "pake-confirm", v: 2, b: bytes32_vec(keys.confirm_b) })?
+    PeerSession { key: keys.traffic_key, initiator_message: a_bytes }
+}
+
+priv fn base_name(path: str) -> Option<str> {
+    let parts = path.split("/")
+    let found: Option<str> = .None
+    for i in 0..parts.len() {
+        let p = parts[i]
+        if p.len() > 0 && p != "." && p != ".." {
+            found = .Some(p.clone())
+        }
+    }
+    found
+}
+
+priv fn send_file_chunks(
+    raws: Vec<i32>,
+    key: [u8; 32],
+    data: [u8],
+) -> () needs { std.sys.Net, std.sys.Random } fails { TransferError } {
+    if raws.len() == 0 || data.len() == 0 {
+        return
+    }
+    let size = data.len()
+    let total_chunks = (size + 32767) / 32768
+    for ci in 0..total_chunks {
+        let offset = ci * 32768
+        let end: u64 = if offset + 32768 < size { offset + 32768 } else { size }
+        let chunk_data: [u8] = data[offset..end]
+        let sealed = encode_chunk(key, offset, chunk_data, false) catch {
+            err => fail map_chunk_error(err),
+        }
+        let raw = raws[ci % raws.len()]
+        write_data_frame(raw, sealed)?
+    }
+}
+
+/// Send files to a receiver already waiting behind `code`.
+pub fn send_files(
+    relay_addr: str,
+    relay_pass: str,
+    code: str,
+    paths: Vec<str>,
+) -> () needs { std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio } fails { TransferError } {
+    if paths.len() == 0 {
+        fail TransferError.Usage
+    }
+    let .Some(hp) = split_host_port(relay_addr) else {
+        fail TransferError.Usage
+    }
+    let (host, port) = hp
+    let blobs: Vec<PreparedFile> = Vec.with_capacity(paths.len())
+    let infos: Vec<FileInfo> = Vec.with_capacity(paths.len())
+    for i in 0..paths.len() {
+        let path = paths[i]
+        let .Some(name) = base_name(path) else {
+            fail TransferError.File
+        }
+        let data = std.sys.Fs.read(path) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+        let info = make_file_info(name, data)
+        blobs.push(PreparedFile { blob: data, name: name })
+        infos.push(info)
+    }
+    let room = Room.from_code(code)
+    let passphrase = Pass.from_code(code)
+    let (ctl, parts) = dial_relay(host, port, relay_pass, room)?
+    defer std.sys.Net.close_quiet(move ctl)
+    if parts.len() < 2 {
+        fail TransferError.Protocol
+    }
+    let data_ports = parse_data_ports(parts[0])
+    if data_ports.len() == 0 {
+        fail TransferError.Protocol
+    }
+    let peer_addr = parts[1].clone()
+    let session = sender_handshake(ctl, passphrase, room)?
+    let key = session.key
+    let data_raws = open_data_channels(host, data_ports, relay_pass, room)?
+    defer close_raws(data_raws)
+    let ext = recv_msg_raw(ctl, .Some(key))?
+    if ext.t == "error" {
+        fail TransferError.Refused
+    }
+    if ext.t != "externalip" {
+        fail TransferError.Protocol
+    }
+    send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: peer_addr })?
+    let info = build_sender_info(move infos, true)
+    let info_json = std.json.encode(info)
+    send_msg_raw(ctl, .Some(key), Message { t: "fileinfo", b: std.bytes.of_str(info_json) })?
+    loop {
+        let msg = recv_msg_raw(ctl, .Some(key))?
+        if msg.t == "error" {
+            fail TransferError.Refused
+        }
+        if msg.t == "finished" {
+            send_msg_raw(ctl, .Some(key), Message { t: "finished" })?
+            break
+        }
+        if msg.t != "recipientready" {
+            fail TransferError.Protocol
+        }
+        let req_json = utf8_bytes(msg.b)?
+        let req: RemoteFileRequest = std.json.decode<RemoteFileRequest>(req_json) catch {
+            std.json.Bad { .. } => fail TransferError.Protocol,
+        }
+        let idx = req.files_to_transfer_current_num
+        if idx >= blobs.len() {
+            fail TransferError.Protocol
+        }
+        std.sys.Stdio.eprintln("sending ${blobs[idx].name}")
+        send_file_chunks(data_raws, key, blobs[idx].blob)?
+        let close = recv_msg_raw(ctl, .Some(key))?
+        if close.t == "error" {
+            fail TransferError.Refused
+        }
+        if close.t != "close-sender" {
+            fail TransferError.Protocol
+        }
+        send_msg_raw(ctl, .Some(key), Message { t: "close-recipient" })?
+    }
+    std.sys.Stdio.eprintln("transfer complete")
+}
+
+priv fn send_recipient_ready(
+    ctl: std.os.Fd,
+    key: [u8; 32],
+    index: u64,
+) -> () needs { std.sys.Net, std.sys.Random } fails { TransferError } {
+    let req = RemoteFileRequest {
+        current_file_chunk_ranges: Option.Some(Vec.new<u64>()),
+        files_to_transfer_current_num: index,
+        machine_id: "blood",
+        reconnect_version: 0,
+    }
+    let json = std.json.encode(req)
+    send_msg_raw(ctl, .Some(key), Message { t: "recipientready", b: std.bytes.of_str(json) })?
+}
+
+priv fn receive_file_bytes(
+    data_raws: Vec<i32>,
+    key: [u8; 32],
+    size: u64,
+    compressed: bool,
+) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } fails { TransferError } {
+    if size == 0 {
+        return Vec.new<u8>()
+    }
+    let buf: Vec<u8> = Vec.zeroed_u8(size)
+    let chunk_count = (size + 32767) / 32768
+    let seen: Vec<bool> = Vec.filled<bool>(chunk_count, false)
+    let poll = std.sys.Poll.open() catch {
+        std.sys.IoError { .. } => fail TransferError.Io,
+    }
+    defer std.sys.Poll.close(mut poll) ?? ()
+    for i in 0..data_raws.len() {
+        let token = std.sys.Token { raw: i }
+        std.sys.Poll.register(mut poll, data_raws[i], token, std.sys.Interest.of(.Readable)) catch {
+            std.sys.IoError { .. } => fail TransferError.Io,
+        }
+    }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let received: u64 = 0
+    while received < size {
+        events.clear()
+        let _ = std.sys.Poll.wait(mut poll, mut events, .None) catch {
+            std.sys.IoError { .. } => fail TransferError.Io,
+        }
+        if events.len() == 0 {
+            continue
+        }
+        for ei in 0..events.len() {
+            let ev = events[ei]
+            if !(ev.readable || ev.hangup || ev.error) {
+                continue
+            }
+            let idx = ev.token.raw
+            if idx >= data_raws.len() {
+                fail TransferError.Protocol
+            }
+            let payload = read_data_frame(data_raws[idx])?
+            let decoded = decode_chunk(key, payload, compressed) catch {
+                err => fail map_chunk_error(err),
+            }
+            let offset = decoded.0
+            let bytes = decoded.1
+            if bytes.len() == 0 || bytes.len() > 32768 {
+                fail TransferError.Protocol
+            }
+            if offset % 32768 != 0 {
+                fail TransferError.Protocol
+            }
+            if offset > size || offset + bytes.len() > size {
+                fail TransferError.Protocol
+            }
+            let ci = offset / 32768
+            if ci >= seen.len() {
+                fail TransferError.Protocol
+            }
+            if seen[ci] {
+                fail TransferError.Protocol
+            }
+            seen[ci] = true
+            buf.copy_from_slice(offset, bytes.view_of(), 0, bytes.len())
+            received += bytes.len()
+            if received > size {
+                fail TransferError.Protocol
+            }
+        }
+    }
+    buf
+}
+
+priv fn ensure_parent_dirs(path: str) -> () needs { std.sys.Fs } fails { TransferError } {
+    let parts = path.split("/")
+    if parts.len() <= 1 {
+        return
+    }
+    let dir = std.text.with_capacity(path.len())
+    for i in 0..parts.len() - 1 {
+        let part = parts[i]
+        if part.len() == 0 {
+            continue
+        }
+        if dir.len() > 0 {
+            dir.push("/")
+        }
+        dir.push(part)
+        let exists = std.sys.Fs.exists(dir) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+        if !exists {
+            std.sys.Fs.create_dir(dir) catch {
+                std.sys.IoError { .. } => fail TransferError.File,
+            }
+        }
+    }
+}
+
+/// Receive files offered behind `code` into the current directory.
+pub fn receive_files(
+    relay_addr: str,
+    relay_pass: str,
+    code: str,
+) -> () needs { std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.sys.Poll } fails { TransferError } {
+    let .Some(hp) = split_host_port(relay_addr) else {
+        fail TransferError.Usage
+    }
+    let (host, port) = hp
+    let room = Room.from_code(code)
+    let passphrase = Pass.from_code(code)
+    let (ctl, parts) = dial_relay(host, port, relay_pass, room)?
+    defer std.sys.Net.close_quiet(move ctl)
+    if parts.len() < 2 {
+        fail TransferError.Protocol
+    }
+    let data_ports = parse_data_ports(parts[0])
+    if data_ports.len() == 0 {
+        fail TransferError.Protocol
+    }
+    let self_addr = parts[1].clone()
+    frame_write_raw(ctl, b"handshake")?
+    let session = receiver_handshake(ctl, passphrase, room)?
+    let key = session.key
+    let init_message = session.initiator_message
+    let data_raws = open_data_channels(host, data_ports, relay_pass, room)?
+    defer close_raws(data_raws)
+    send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: self_addr, b: init_message })?
+    let ext = recv_msg_raw(ctl, .Some(key))?
+    if ext.t == "error" {
+        fail TransferError.Refused
+    }
+    if ext.t != "externalip" {
+        fail TransferError.Protocol
+    }
+    let info_msg = recv_msg_raw(ctl, .Some(key))?
+    if info_msg.t == "error" {
+        fail TransferError.Refused
+    }
+    if info_msg.t != "fileinfo" || info_msg.b.len() == 0 {
+        fail TransferError.Protocol
+    }
+    let info_json = utf8_bytes(info_msg.b)?
+    let info: SenderInfo = std.json.decode<SenderInfo>(info_json) catch {
+        std.json.Bad { .. } => fail TransferError.Protocol,
+    }
+    let count = info.files_to_transfer.len()
+    if count == 0 {
+        fail TransferError.Protocol
+    }
+    let paths: Vec<str> = Vec.with_capacity(count)
+    for i in 0..count {
+        let fi = info.files_to_transfer[i]
+        let .Some(safe) = safe_relative_path(fi.fr, fi.n) else {
+            send_msg_raw(ctl, .Some(key), Message { t: "error", m: "unsafe path" }) catch {
+                err => std.sys.Stdio.eprintln("croc-bleed: failed to report error: $err"),
+            }
+            fail TransferError.BadPath
+        }
+        paths.push(safe)
+    }
+    let compressed = !info.no_compress
+    for i in 0..count {
+        let fi = info.files_to_transfer[i]
+        let path = paths[i]
+        std.sys.Stdio.eprintln("receiving ${fi.n}")
+        if fi.s == 0 {
+            if !verify_xxh64([], fi.h) {
+                fail TransferError.Hash
+            }
+            ensure_parent_dirs(path)?
+            std.sys.Fs.write_atomic(path, []) catch {
+                std.sys.IoError { .. } => fail TransferError.File,
+            }
+            continue
+        }
+        send_recipient_ready(ctl, key, i)?
+        let buf = receive_file_bytes(data_raws, key, fi.s, compressed)?
+        send_msg_raw(ctl, .Some(key), Message { t: "close-sender" })?
+        let close = recv_msg_raw(ctl, .Some(key))?
+        if close.t == "error" {
+            fail TransferError.Refused
+        }
+        if close.t != "close-recipient" {
+            fail TransferError.Protocol
+        }
+        if !verify_xxh64(buf, fi.h) {
+            send_msg_raw(ctl, .Some(key), Message { t: "error", m: "hash mismatch" }) catch {
+                err => std.sys.Stdio.eprintln("croc-bleed: failed to report error: $err"),
+            }
+            fail TransferError.Hash
+        }
+        ensure_parent_dirs(path)?
+        std.sys.Fs.write_atomic(path, buf) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+    }
+    send_msg_raw(ctl, .Some(key), Message { t: "finished" })?
+    let fin_res: Result<Message, TransferError> = try recv_msg_raw(ctl, .Some(key))
+    match fin_res {
+        .Ok(fin) => {
+            if fin.t == "error" {
+                fail TransferError.Refused
+            }
+            if fin.t != "finished" {
+                fail TransferError.Protocol
+            }
+        },
+        .Err(TransferError.Frame) => (),
+        .Err(err) => fail err,
+    }
+    std.sys.Stdio.eprintln("transfer complete")
+}

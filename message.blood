@@ -1,0 +1,136 @@
+namespace croc_bleed
+
+/// The control message exchanged over a croc connection.
+pub struct Message {
+    t: str,
+    v: u64 = 0,
+    m: str = "",
+    b: Vec<u8> = [],
+    b2: Vec<u8> = [],
+    n: u64 = 0,
+    f: Vec<str> = [],
+}
+
+/// Why a control message could not be decoded.
+@derive(Eq, Show, Copy)
+pub enum MessageError {
+    BadJson,
+    BadBase64,
+    TooLarge,
+}
+
+@derive(std.Json)
+priv struct WireMessage {
+    t: str = ""
+    @std.Json(omit_empty) v: Option<u64> = .None
+    @std.Json(omit_empty) m: str = ""
+    @std.Json(omit_empty) b: str = ""
+    @std.Json(omit_empty) b2: str = ""
+    @std.Json(omit_empty) n: Option<u64> = .None
+    @std.Json(omit_empty) f: Vec<str> = []
+}
+
+/// Encode a control message as croc wire JSON.
+pub fn Message.encode(msg: Message) -> str {
+    let w: WireMessage = WireMessage {
+        t: msg.t.clone(),
+        v: if msg.v == 0 { .None } else { .Some(msg.v) },
+        m: msg.m.clone(),
+        b: if msg.b.len() == 0 { "" } else { std.enc.base64_str(msg.b, .Standard) },
+        b2: if msg.b2.len() == 0 { "" } else { std.enc.base64_str(msg.b2, .Standard) },
+        n: if msg.n == 0 { .None } else { .Some(msg.n) },
+        f: msg.f.clone(),
+    }
+    std.json.encode(w)
+}
+
+/// Decode croc wire JSON into a control message.
+pub fn Message.decode(text: str) -> Message fails { MessageError } {
+    if text.len() > FRAME_MAX {
+        fail .TooLarge
+    }
+    let w: WireMessage = std.json.decode<WireMessage>(text) catch {
+        _ => fail .BadJson,
+    }
+    let b: Vec<u8> = if w.b.len() == 0 {
+        []
+    } else {
+        std.enc.base64_decode_vec(w.b, .Standard) catch {
+            std.Malformed { .. } => fail .BadBase64,
+        }
+    }
+    let b2: Vec<u8> = if w.b2.len() == 0 {
+        []
+    } else {
+        std.enc.base64_decode_vec(w.b2, .Standard) catch {
+            std.Malformed { .. } => fail .BadBase64,
+        }
+    }
+    Message {
+        t: w.t,
+        v: w.v ?? 0,
+        m: w.m,
+        b,
+        b2,
+        n: w.n ?? 0,
+        f: w.f,
+    }
+}
+
+/// Compress `msg` with raw DEFLATE, optionally encrypt it, and send it as one frame.
+pub fn Frame.send_msg(
+    fd: std.os.Fd,
+    key: Option<[u8; 32]>,
+    msg: Message,
+) -> () needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno, FrameError } {
+    let json: str = Message.encode(msg)
+    if json.len() > FRAME_MAX {
+        fail FrameError.TooLarge
+    }
+    let plain: Vec<u8> = std.compress.deflate.deflate(json)
+    if key is .Some(k) {
+        let nonce: Vec<u8> = std.sys.Random.bytes(12)?
+        let sealed: std.bytes.Bytes = std.bytes.Bytes.with_capacity(plain.len() + 28)
+        std.crypto.aes_gcm_seal(k, nonce, [], plain, mut sealed) catch {
+            _ => fail FrameError.Crypto,
+        }
+        let payload: Vec<u8> = Vec.with_capacity<u8>(12 + sealed.len())
+        payload.push_bytes(nonce)
+        payload.push_bytes(sealed.view_of())
+        Frame.write(fd, payload)?
+    } else {
+        Frame.write(fd, plain)?
+    }
+}
+
+/// Read one frame, decrypt if a key is present, raw-inflate it and decode the control message.
+pub fn Frame.recv_msg(
+    fd: std.os.Fd,
+    key: Option<[u8; 32]>,
+) -> Message needs { std.sys.Net } fails { FrameError } {
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+    let payload: Vec<u8> = Frame.read(fd, mut scratch)?
+    let compressed: Vec<u8> = if key is .Some(k) {
+        if payload.len() < 12 + 16 {
+            fail FrameError.Crypto
+        }
+        let nonce: [u8] = payload[0..12]
+        let sealed: [u8] = payload[12..payload.len()]
+        let plain: std.bytes.Bytes = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_open(k, nonce, [], sealed, mut plain) catch {
+            _ => fail FrameError.Crypto,
+        }
+        plain.into_vec()
+    } else {
+        payload
+    }
+    let json_bytes: Vec<u8> = std.compress.deflate.inflate_raw(compressed, FRAME_MAX) catch {
+        _ => fail FrameError.Decompress,
+    }
+    let text: str = std.text.from_utf8_slice(json_bytes) catch {
+        std.Malformed { .. } => fail FrameError.BadMessage,
+    }
+    Message.decode(text) catch {
+        MessageError.BadJson | MessageError.BadBase64 | MessageError.TooLarge => fail FrameError.BadMessage,
+    }
+}

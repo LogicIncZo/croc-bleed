@@ -1,0 +1,99 @@
+namespace croc_bleed
+
+/// Maximum payload length of one croc frame (64 MiB).
+pub const FRAME_MAX: u64 = 64 * 1024 * 1024
+
+/// Why reading or decoding a croc frame failed.
+@derive(Eq, Show, Copy)
+pub enum FrameError {
+    /// Clean EOF at a frame boundary.
+    Eof,
+    /// EOF after some bytes of a frame header or body were read.
+    Truncated,
+    /// The four magic bytes were not `croc`.
+    BadMagic,
+    /// The advertised payload length exceeds `FRAME_MAX`.
+    TooLarge,
+    /// The underlying socket operation failed.
+    Io,
+    /// A control message could not be compressed or decompressed.
+    Decompress,
+    /// A control message failed authentication or had an invalid encrypted shape.
+    Crypto,
+    /// The decompressed control message was not valid JSON or base64.
+    BadMessage,
+}
+
+/// Prefix one payload with the croc frame header: magic `croc` and u32 LE length.
+pub fn Frame.encode(payload: [u8]) -> Vec<u8> {
+    assert payload.len <= FRAME_MAX
+    let out: Vec<u8> = Vec.with_capacity<u8>(8 + payload.len)
+    out.push_bytes(b"croc")
+    out.push_u32_le(payload.len.to_u32())
+    out.push_bytes(payload)
+    out
+}
+
+/// True when the frame payload is the one-byte keepalive marker.
+pub fn Frame.is_keepalive(payload: [u8]) -> bool {
+    payload.len == 1 && payload[0] == 1
+}
+
+priv fn read_fill(
+    fd: std.os.Fd,
+    mut buf: std.bytes.Bytes,
+    need: u64,
+    boundary: bool,
+) -> () needs { std.sys.Net } fails { FrameError } {
+    let tmp: std.bytes.Bytes = std.bytes.Bytes.new()
+    while buf.len() < need {
+        tmp.clear()
+        let want: u64 = need - buf.len()
+        let got: u64 = std.sys.Net.recv_upto(fd, mut tmp, want) catch {
+            std.sys.IoError { .. } => fail FrameError.Io,
+        }
+        if got == 0 {
+            if boundary && buf.len() == 0 {
+                fail .Eof
+            } else {
+                fail .Truncated
+            }
+        }
+        buf.push_bytes(tmp.view_of())
+    }
+}
+
+/// Read one croc frame from `fd`, skipping keepalive frames. `buf` is reusable scratch space.
+pub fn Frame.read(
+    fd: std.os.Fd,
+    mut buf: std.bytes.Bytes,
+) -> Vec<u8> needs { std.sys.Net } fails { FrameError } {
+    buf.clear()
+    loop {
+        buf.clear()
+        read_fill(fd, mut buf, 8, true)?
+        if buf.byte(0) != 99u8 || buf.byte(1) != 114u8 || buf.byte(2) != 111u8 || buf.byte(3) != 99u8 {
+            fail .BadMagic
+        }
+        let len: u64 = std.bytes.load_u32_le(buf.view_range(0, 8), 4).to_u64()
+        if len > FRAME_MAX {
+            fail .TooLarge
+        }
+        read_fill(fd, mut buf, 8 + len, false)?
+        let payload: Vec<u8> = Vec.with_capacity<u8>(len)
+        payload.push_bytes(buf.view_range(8, 8 + len))
+        if Frame.is_keepalive(payload) {
+            continue
+        }
+        return payload
+    }
+}
+
+/// Write one croc frame to `fd`.
+pub fn Frame.write(
+    fd: std.os.Fd,
+    payload: [u8],
+) -> () needs { std.sys.Net } fails { std.sys.IoError } {
+    let encoded: Vec<u8> = Frame.encode(payload)
+    std.sys.Net.send(fd, encoded)?
+}

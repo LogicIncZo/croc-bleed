@@ -1,0 +1,5 @@
+Package {
+    name: "croc_bleed"
+    version: "0.1.0"
+    entry: "croc_bleed.main"
+}

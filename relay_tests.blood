@@ -1,0 +1,280 @@
+namespace croc_bleed
+
+priv fn test_tcp_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(listener) catch {
+        err => {
+            std.sys.Net.close_quiet(move listener)
+            fail err
+        },
+    }
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) catch {
+        err => {
+            std.sys.Net.close_quiet(move listener)
+            fail err
+        },
+    }
+    let server = std.sys.Net.accept(listener) catch {
+        err => {
+            std.sys.Net.close_quiet(move client)
+            std.sys.Net.close_quiet(move listener)
+            fail err
+        },
+    }
+    std.sys.Net.close_quiet(move listener)
+    (client, server)
+}
+
+test "frame encode layout" {
+    let encoded = Frame.encode(b"hi")
+    assert encoded.len() == 10
+    assert encoded[0] == 99u8 && encoded[1] == 114u8 && encoded[2] == 111u8 && encoded[3] == 99u8
+    assert encoded[4] == 2u8 && encoded[5] == 0u8 && encoded[6] == 0u8 && encoded[7] == 0u8
+    assert encoded[8] == 104u8 && encoded[9] == 105u8
+    assert Frame.is_keepalive([1u8])
+    assert !Frame.is_keepalive([1u8, 2u8])
+}
+
+test "frame read skip keepalive" {
+    provide { std.sys.Host } {
+        let (a, b) = test_tcp_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let ka = Frame.encode([1u8])
+        let fr = Frame.encode(b"hello")
+        std.sys.Net.send(a, ka)?
+        std.sys.Net.send(a, fr)?
+        let buf = std.bytes.Bytes.new()
+        let got = Frame.read(b, mut buf)?
+        assert std.bytes.cmp(got, b"hello") == .Equal
+    }
+}
+
+test "frame read eof at boundary" {
+    provide { std.sys.Host } {
+        let (a, b) = test_tcp_pair()?
+        defer std.sys.Net.close_quiet(move b)
+        std.sys.Net.close_quiet(move a)
+        let buf2 = std.bytes.Bytes.new()
+        let was_eof = try {
+            let _ = Frame.read(b, mut buf2)?
+            false
+        } catch {
+            FrameError.Eof => true,
+            FrameError.Truncated | FrameError.BadMagic | FrameError.TooLarge | FrameError.Io | FrameError.Decompress | FrameError.Crypto | FrameError.BadMessage => false,
+        }
+        assert was_eof
+    }
+}
+
+test "message json and base64" {
+    let m = Message { t: "pake", v: 2, b: [1, 2, 3], b2: [255], f: ["x"] }
+    let encoded = Message.encode(m)
+    assert encoded == "{\"t\":\"pake\",\"v\":2,\"b\":\"AQID\",\"b2\":\"/w==\",\"f\":[\"x\"]}"
+    let d = Message.decode("{\"t\":\"pake\",\"v\":2,\"m\":\"\",\"b\":\"AQID\",\"n\":5,\"f\":[\"z\"]}")?
+    assert d.t == "pake"
+    assert d.v == 2
+    assert d.b.len() == 3 && d.b[0] == 1u8 && d.b[2] == 3u8
+    assert d.n == 5
+    assert d.f.len() == 1 && d.f[0] == "z"
+    let empty = Message.decode("{\"t\":\"ping\"}")?
+    assert empty.v == 0 && empty.m == "" && empty.b.len() == 0 && empty.b2.len() == 0 && empty.n == 0 && empty.f.len() == 0
+    let bad_b64 = try {
+        let _ = Message.decode("{\"t\":\"x\",\"b\":\"!!!\"}")?
+        false
+    } catch {
+        MessageError.BadJson | MessageError.BadBase64 | MessageError.TooLarge => true,
+    }
+    assert bad_b64
+}
+
+test "message frame roundtrip deflate and encrypted" {
+    provide { std.sys.Host } {
+        let (a, b) = test_tcp_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let msg = Message { t: "fileinfo", v: 2, m: "hello world", b: [1, 2, 3, 4, 5], b2: [9, 8], n: 7, f: ["a", "b"] }
+        Frame.send_msg(a, .None, msg)?
+        let got = Frame.recv_msg(b, .None)?
+        assert got.t == "fileinfo" && got.v == 2 && got.m == "hello world"
+        assert got.b.len() == 5 && got.b[4] == 5u8
+        assert got.b2.len() == 2 && got.b2[0] == 9u8
+        assert got.n == 7 && got.f.len() == 2 && got.f[1] == "b"
+        let key: [u8; 32] = [7; 32]
+        Frame.send_msg(a, .Some(key), msg)?
+        let got2 = Frame.recv_msg(b, .Some(key))?
+        assert got2.t == "fileinfo" && got2.m == "hello world" && got2.b.len() == 5
+        let wrong: [u8; 32] = [8; 32]
+        Frame.send_msg(a, .Some(key), msg)?
+        let rejected = try {
+            let _ = Frame.recv_msg(b, .Some(wrong))?
+            false
+        } catch {
+            FrameError.Crypto => true,
+            FrameError.Eof | FrameError.Truncated | FrameError.BadMagic | FrameError.TooLarge | FrameError.Io | FrameError.Decompress | FrameError.BadMessage => false,
+        }
+        assert rejected
+    }
+}
+
+test "wordlist sha256 and generation" {
+    let digest = std.crypto.sha256(WORDS)
+    assert std.enc.hex_str(digest) == "b407eaf72beeecb8d51a234492c132688fdd562128d9bf2405199e1c50aef2c3"
+    let words = WORDS.split("\n")
+    assert words.len() == 7224
+    assert words[0] == "about"
+    assert words[7222] == "laos"
+    assert words[7223] == ""
+    let zeros: [u8; 32] = [0; 32]
+    assert Code.generate(zeros) == "about-about-about"
+    let code = Code.generate([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24])
+    let parts = code.split("-")
+    assert parts.len() == 3
+    for p in parts {
+        assert p.len() > 0 && WORDS.contains(p)
+    }
+}
+
+test "code phrase room pass relay index" {
+    assert Room.from_code("config-abuse-tram") == "45aace7a059191d86b8b8ac36e9c666ad3d486d9273b28cfef09cf778db2f85d"
+    assert Pass.from_code("config-abuse-tram") == "abuse-tram"
+    assert Room.from_code("alpha-beta-gamma-delta") == "ce78ad9e5653f41b894231c00c72928bf7b9d5b208cf4c0739526236e60519ee"
+    assert Pass.from_code("alpha-beta-gamma-delta") == "gamma-delta"
+    assert Room.from_code("abcdefgh") == "85f3f49ff3c34d30d8cac5294853987a823d02950658afa68f1d360fd850c93c"
+    assert Pass.from_code("abcdefgh") == "fgh"
+    assert Room.from_code("word-two") == "e48b4ed6aca1c6592f5b0103f229f931f96e9f3e4165e495a721a7aea6b1d1e5"
+    assert Pass.from_code("word-two") == "two"
+    assert Code.relay_index("foo-bar-baz", 1) == 0
+    assert Code.relay_index("foo-bar-baz", 5) == 1
+    assert Code.relay_index("foo-bar-baz", 16) == 3
+    assert Code.relay_index("foo-bar-baz", 7) == 6
+    assert Code.relay_index("foo-bar-baz", 100) == 51
+    assert Code.relay_index("config-abuse-tram", 7) == 1
+    assert Code.relay_index("alpha-beta-gamma-delta", 5) == 3
+    assert Code.relay_index("abcdefgh", 100) == 59
+}
+
+priv fn test_read_frame(fd: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.new()
+    let v = Frame.read(fd, mut buf) catch {
+        FrameError.Eof | FrameError.Truncated | FrameError.BadMagic | FrameError.TooLarge | FrameError.Io | FrameError.Decompress | FrameError.Crypto | FrameError.BadMessage => return .None,
+    }
+    .Some(v)
+}
+
+priv fn test_utf8(bytes: Vec<u8>) -> Option<str> {
+    let text = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+priv fn test_server_handshake(
+    raw: i32,
+    password: str,
+    room: str,
+    banner: str,
+) -> bool needs { std.sys.Net, std.sys.Random } {
+    let fd = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move fd)
+    let .Some(a_bytes) = test_read_frame(fd) else { return false }
+    let .Some(a_json) = test_utf8(a_bytes) else { return false }
+    let st = PakeState.init("siec", [1, 2, 3], 1, [], [], false, .None)
+    let st2 = st.update(a_json)
+    let b_pub = st2.public_bytes()
+    Frame.write(fd, b_pub) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let strong = st2.session_key()
+    let .Some(salt) = test_read_frame(fd) else { return false }
+    let keyvec = std.crypto.pbkdf2_hmac_sha256(strong, salt, 100, 32) catch {
+        std.crypto.Pbkdf2Error.InvalidIterations | std.crypto.Pbkdf2Error.EmptyOutput | std.crypto.Pbkdf2Error.OutputTooLong => return false,
+    }
+    if keyvec.len() != 32 {
+        return false
+    }
+    let key: [u8; 32] = [0; 32]
+    for i in 0..32 {
+        key[i] = keyvec[i]
+    }
+    let .Some(pass_payload) = test_read_frame(fd) else { return false }
+    let pass_plain_opt = decrypt_payload(key, pass_payload)
+    let .Some(pass_plain) = pass_plain_opt else { return false }
+    let pass_textOpt = test_utf8(pass_plain)
+    let .Some(pass_text) = pass_textOpt else { return false }
+    if std.text.trim(pass_text) != password {
+        let bad_opt = encrypt_payload(key, "bad password")
+        let .Some(bad) = bad_opt else { return false }
+        Frame.write(fd, bad) catch {
+            std.sys.IoError { .. } => return false,
+        }
+        return false
+    }
+    let resp = std.text.with_capacity(banner.len() + 24)
+    resp.push(banner)
+    resp.push("|||127.0.0.1:0")
+    let resp_enc_opt = encrypt_payload(key, resp)
+    let .Some(resp_enc) = resp_enc_opt else { return false }
+    Frame.write(fd, resp_enc) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let .Some(room_payload) = test_read_frame(fd) else { return false }
+    let room_plain_opt = decrypt_payload(key, room_payload)
+    let .Some(room_plain) = room_plain_opt else { return false }
+    let room_text_opt = test_utf8(room_plain)
+    let .Some(room_text) = room_text_opt else { return false }
+    if room_text != room {
+        return false
+    }
+    let ok_enc_opt = encrypt_payload(key, "ok")
+    let .Some(ok_enc) = ok_enc_opt else { return false }
+    Frame.write(fd, ok_enc) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    true
+}
+
+test "relay client handshake end to end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (client_fd, server_fd) = test_tcp_pair()?
+        defer std.sys.Net.close_quiet(move client_fd)
+        let server_raw = std.os.into_raw(move server_fd)
+        let fields: Vec<str> = []
+        let server_ok: bool = false
+        scope {
+            let task = fork { test_server_handshake(server_raw, "pass123", "room-42", "9010,9011,9012,9013") }
+            let got: Result<Vec<str>, RelayError> = try Relay.client_handshake(client_fd, "pass123", "room-42", "")
+            server_ok = task.join_ok()
+            match got {
+                .Ok(g) => { fields = g },
+                .Err(_) => {},
+            }
+        }
+        assert server_ok
+        assert fields.len() >= 2
+        assert fields[0] == "9010,9011,9012,9013"
+        assert fields[1] == "127.0.0.1:0"
+    }
+}
+
+test "relay client handshake rejects bad password" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (client_fd, server_fd) = test_tcp_pair()?
+        defer std.sys.Net.close_quiet(move client_fd)
+        let server_raw = std.os.into_raw(move server_fd)
+        let rejected: bool = false
+        let server_ok: bool = false
+        scope {
+            let task = fork { test_server_handshake(server_raw, "pass123", "room-42", "9010") }
+            let got: Result<Vec<str>, RelayError> = try Relay.client_handshake(client_fd, "wrong", "room-42", "")
+            server_ok = task.join_ok()
+            match got {
+                .Ok(_) => {},
+                .Err(RelayError.BadPassword) => { rejected = true },
+                .Err(RelayError.Io) | .Err(RelayError.Frame) | .Err(RelayError.RoomFull) | .Err(RelayError.Rejected) | .Err(RelayError.Protocol) | .Err(RelayError.Crypto) => {},
+            }
+        }
+        assert !server_ok
+        assert rejected
+    }
+}

@@ -1,0 +1,279 @@
+namespace croc_bleed
+
+const IDENTITY_DOMAIN: str = "github.com/schollz/pake/v3/identity-bound-session-key/v1"
+
+pub struct PakeState {
+    curve: Curve,
+    role: u8,
+    pw: Vec<u8>,
+    id_a: Vec<u8>,
+    id_b: Vec<u8>,
+    with_ids: bool,
+    secret: Big,
+    x: Point,
+    y: Point,
+    z: Point
+}
+
+priv fn empty_point() -> Point {
+    Point { x: Big.zero(), y: Big.zero(), inf: true }
+}
+
+priv fn bytes_to_vec(xs: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity(xs.len())
+    v.push_bytes(xs)
+    v
+}
+
+priv fn curve_or_trap(name: str) -> Curve {
+    loop {
+        if Curve.by_name(name) is .Some(c) {
+            break c
+        }
+        assert(false)
+    }
+}
+
+priv fn bit_len(b: Big) -> u64 {
+    let n = b.limbs.len()
+    if n == 0 {
+        return 0
+    }
+    let top = b.limbs[n - 1]
+    (n - 1) * 64 + (64 - std.u64.leading_zeros(top))
+}
+
+priv fn sample_alpha(n: Big) -> Big needs { std.sys.Random } {
+    let nb = (bit_len(n) + 7) / 8
+    loop {
+        let raw = std.sys.Random.bytes(nb) ?? []
+        assert(raw.len() == nb)
+        let v = Big.mod(Big.from_be(raw), n)
+        if !Big.is_zero(v) {
+            break v
+        }
+    }
+}
+
+priv fn push_frame(mut b: std.bytes.Bytes, data: [u8]) {
+    b.push_u64_le(data.len())
+    b.push_bytes(data)
+}
+
+pub fn PakeState.init(
+    curve: str,
+    pw: [u8],
+    role: u8,
+    id_a: [u8],
+    id_b: [u8],
+    with_ids: bool,
+    alpha: Option<Big>
+) -> PakeState needs { std.sys.Random } {
+    assert(role == 0 || role == 1)
+    let c = curve_or_trap(curve)
+    let secret = match alpha {
+        .Some(v) => v.clone(),
+        .None => sample_alpha(c.n)
+    }
+    let pwv = bytes_to_vec(pw)
+    let ia = bytes_to_vec(id_a)
+    let ib = bytes_to_vec(id_b)
+    if role == 0 {
+        let u_pt = Point { x: c.ux.clone(), y: c.uy.clone(), inf: false }
+        let g_pt = Point { x: c.gx.clone(), y: c.gy.clone(), inf: false }
+        let pw_big = Big.from_be(pw)
+        let upw = Point.scalar(c, u_pt, pw_big)
+        let ag = Point.scalar(c, g_pt, secret)
+        let x = Point.add(c, upw, ag)
+        return PakeState {
+            curve: c,
+            role: role,
+            pw: pwv,
+            id_a: ia,
+            id_b: ib,
+            with_ids: with_ids,
+            secret: secret,
+            x: x,
+            y: empty_point(),
+            z: empty_point()
+        }
+    }
+    PakeState {
+        curve: c,
+        role: role,
+        pw: pwv,
+        id_a: ia,
+        id_b: ib,
+        with_ids: with_ids,
+        secret: secret,
+        x: empty_point(),
+        y: empty_point(),
+        z: empty_point()
+    }
+}
+
+pub fn PakeState.public_bytes(s: PakeState) -> str {
+    let out = ""
+    out.push("{\"Role\":")
+    out.push_u64(s.role.to_u64())
+    out.push(",\"Uᵤ\":")
+    out.push(Big.to_dec(s.curve.ux))
+    out.push(",\"Uᵥ\":")
+    out.push(Big.to_dec(s.curve.uy))
+    out.push(",\"Vᵤ\":")
+    out.push(Big.to_dec(s.curve.vx))
+    out.push(",\"Vᵥ\":")
+    out.push(Big.to_dec(s.curve.vy))
+    out.push(",\"Xᵤ\":")
+    if s.x.inf {
+        out.push("null")
+    } else {
+        out.push(Big.to_dec(s.x.x))
+    }
+    out.push(",\"Xᵥ\":")
+    if s.x.inf {
+        out.push("null")
+    } else {
+        out.push(Big.to_dec(s.x.y))
+    }
+    out.push(",\"Yᵤ\":")
+    if s.y.inf {
+        out.push("null")
+    } else {
+        out.push(Big.to_dec(s.y.x))
+    }
+    out.push(",\"Yᵥ\":")
+    if s.y.inf {
+        out.push("null")
+    } else {
+        out.push(Big.to_dec(s.y.y))
+    }
+    out.push(",\"P\":null,\"Pw\":null,\"Vpwᵤ\":null,\"Vpwᵥ\":null,\"Upwᵤ\":null,\"Upwᵥ\":null,\"Aα\":null,\"Aαᵤ\":null,\"Aαᵥ\":null,\"Zᵤ\":null,\"Zᵥ\":null,\"K\":null}")
+    out
+}
+
+priv fn get_big(c: std.json.Cursor, key: str) -> Option<Big> {
+    let got = c.opt_field(key) ?? .None
+    let .Some(fc) = got else { return .None }
+    let k = fc.kind() ?? .Null
+    if k is .Number {
+        let raw: [u8] = try { fc.raw()? } catch { std.json.Bad { .. } => [] }
+        if raw.len() == 0 {
+            return .None
+        }
+        let text = std.text.from_utf8_slice(raw) ?? ""
+        return .Some(Big.from_dec(text))
+    }
+    .None
+}
+
+priv fn big_field(c: std.json.Cursor, key: str) -> Big {
+    loop {
+        if get_big(c, key) is .Some(v) {
+            break v
+        }
+        assert(false)
+    }
+}
+
+pub fn PakeState.update(s: PakeState, peer_json: str) -> PakeState {
+    let jb = std.bytes.of_str(peer_json)
+    let cur = std.json.Cursor.new(jb)
+    let role_big = big_field(cur, "Role")
+    let peer_role: u8 = if Big.is_zero(role_big) { 0 } else { 1 }
+    assert(peer_role != s.role)
+    if s.role == 1 {
+        let xu = big_field(cur, "Xᵤ")
+        let xv = big_field(cur, "Xᵥ")
+        let qx = Point { x: xu, y: xv, inf: false }
+        assert(Point.on_curve(s.curve, qx))
+        let u_pt = Point { x: s.curve.ux.clone(), y: s.curve.uy.clone(), inf: false }
+        let v_pt = Point { x: s.curve.vx.clone(), y: s.curve.vy.clone(), inf: false }
+        let g_pt = Point { x: s.curve.gx.clone(), y: s.curve.gy.clone(), inf: false }
+        let pw_big = Big.from_be(s.pw)
+        let vpw = Point.scalar(s.curve, v_pt, pw_big)
+        let upw = Point.scalar(s.curve, u_pt, pw_big)
+        let ag = Point.scalar(s.curve, g_pt, s.secret)
+        let y = Point.add(s.curve, vpw, ag)
+        let diff = Point.add(s.curve, qx, Point.neg(s.curve, upw))
+        let z = Point.scalar(s.curve, diff, s.secret)
+        return PakeState {
+            curve: s.curve.clone(),
+            role: s.role,
+            pw: s.pw.clone(),
+            id_a: s.id_a.clone(),
+            id_b: s.id_b.clone(),
+            with_ids: s.with_ids,
+            secret: s.secret.clone(),
+            x: qx,
+            y: y,
+            z: z
+        }
+    }
+    let yu = big_field(cur, "Yᵤ")
+    let yv = big_field(cur, "Yᵥ")
+    let qy = Point { x: yu, y: yv, inf: false }
+    assert(Point.on_curve(s.curve, qy))
+    let v_pt = Point { x: s.curve.vx.clone(), y: s.curve.vy.clone(), inf: false }
+    let pw_big = Big.from_be(s.pw)
+    let vpw = Point.scalar(s.curve, v_pt, pw_big)
+    let diff = Point.add(s.curve, qy, Point.neg(s.curve, vpw))
+    let z = Point.scalar(s.curve, diff, s.secret)
+    PakeState {
+        curve: s.curve.clone(),
+        role: s.role,
+        pw: s.pw.clone(),
+        id_a: s.id_a.clone(),
+        id_b: s.id_b.clone(),
+        with_ids: s.with_ids,
+        secret: s.secret.clone(),
+        x: s.x.clone(),
+        y: qy,
+        z: z
+    }
+}
+
+pub fn PakeState.session_key(s: PakeState) -> Vec<u8> {
+    let h = std.bytes.Bytes.new()
+    if s.with_ids {
+        let dom = std.bytes.of_str(IDENTITY_DOMAIN)
+        push_frame(mut h, dom)
+        push_frame(mut h, s.pw)
+        push_frame(mut h, s.id_a)
+        push_frame(mut h, s.id_b)
+        let cn = std.bytes.of_str(s.curve.name)
+        push_frame(mut h, cn)
+        let bxu = Big.to_be(s.x.x)
+        push_frame(mut h, bxu)
+        let bxv = Big.to_be(s.x.y)
+        push_frame(mut h, bxv)
+        let byu = Big.to_be(s.y.x)
+        push_frame(mut h, byu)
+        let byv = Big.to_be(s.y.y)
+        push_frame(mut h, byv)
+        let bzu = Big.to_be(s.z.x)
+        push_frame(mut h, bzu)
+        let bzv = Big.to_be(s.z.y)
+        push_frame(mut h, bzv)
+    } else {
+        h.push_bytes(s.pw)
+        let bxu = Big.to_be(s.x.x)
+        h.push_bytes(bxu)
+        let bxv = Big.to_be(s.x.y)
+        h.push_bytes(bxv)
+        let byu = Big.to_be(s.y.x)
+        h.push_bytes(byu)
+        let byv = Big.to_be(s.y.y)
+        h.push_bytes(byv)
+        let bzu = Big.to_be(s.z.x)
+        h.push_bytes(bzu)
+        let bzv = Big.to_be(s.z.y)
+        h.push_bytes(bzv)
+    }
+    let digest = std.crypto.sha256(h.view_of())
+    let out: Vec<u8> = Vec.with_capacity(32)
+    for i in 0..32 {
+        out.push(digest[i])
+    }
+    out
+}

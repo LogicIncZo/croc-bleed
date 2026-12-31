@@ -1,0 +1,483 @@
+namespace croc_bleed
+
+// Unsigned arbitrary-size integer, little-endian base 2^64 limbs.
+@derive(Eq)
+pub struct Big {
+    limbs: Vec<u64>
+}
+
+// Remove trailing zero limbs so zero is the empty vector.
+priv fn normalize(move v: Vec<u64>) -> Vec<u64> {
+    while v.len() > 0 {
+        if v[v.len() - 1] != 0 {
+            break
+        }
+        let _ = v.pop() ?? 0
+    }
+    v
+}
+
+priv fn cmp_slice(a: [u64], b: [u64]) -> Ordering {
+    if a.len() < b.len() {
+        return .Less
+    }
+    if a.len() > b.len() {
+        return .Greater
+    }
+    let n = a.len()
+    for k in 0..n {
+        let i = n - 1 - k
+        if a[i] < b[i] {
+            return .Less
+        }
+        if a[i] > b[i] {
+            return .Greater
+        }
+    }
+    .Equal
+}
+
+pub fn Big.zero() -> Big {
+    Big { limbs: [] }
+}
+
+pub fn Big.from_u64(n: u64) -> Big {
+    if n == 0 {
+        return Big.zero()
+    }
+    let v: Vec<u64> = []
+    v.push(n)
+    Big { limbs: v }
+}
+
+// Convert base-2^16 little-endian digits to a normalized Big.
+priv fn from_u32_digits(move d: Vec<u32>) -> Big {
+    let limbs: Vec<u64> = []
+    let i: u64 = 0
+    while i < d.len() {
+        let v: u64 = d[i].to_u64()
+        if i + 1 < d.len() {
+            v += d[i + 1].to_u64() << 16
+        }
+        if i + 2 < d.len() {
+            v += d[i + 2].to_u64() << 32
+        }
+        if i + 3 < d.len() {
+            v += d[i + 3].to_u64() << 48
+        }
+        limbs.push(v)
+        i += 4
+    }
+    Big { limbs: normalize(move limbs) }
+}
+
+// Convert a Big to base-2^16 little-endian digits, trimmed of leading zeros.
+priv fn to_u32_digits(b: Big) -> Vec<u32> {
+    let d: Vec<u32> = []
+    for i in 0..b.limbs.len() {
+        let x = b.limbs[i]
+        d.push((x & 65535).to_u32())
+        d.push(((x >> 16) & 65535).to_u32())
+        d.push(((x >> 32) & 65535).to_u32())
+        d.push(((x >> 48) & 65535).to_u32())
+    }
+    while d.len() > 0 {
+        if d[d.len() - 1] != 0 {
+            break
+        }
+        let _ = d.pop() ?? 0
+    }
+    d
+}
+
+// Knuth algorithm D in base 2^16. Requires divisor digits non-empty.
+priv fn divmod_digits(move ua: Vec<u32>, move vb: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+    let alen = ua.len()
+    let n = vb.len()
+    if alen < n {
+        let q: Vec<u32> = []
+        return (q, ua)
+    }
+    let vtop0 = vb[n - 1].to_u64()
+    let shift = std.u64.leading_zeros(vtop0) - 48
+    let sh = shift
+    // Normalize divisor.
+    let vn: Vec<u32> = []
+    let carry: u64 = 0
+    for i in 0..n {
+        let cur = (vb[i].to_u64() << sh) | carry
+        vn.push((cur & 65535).to_u32())
+        carry = cur >> 16
+    }
+    // Normalize dividend into alen + 1 digits.
+    let u: Vec<u32> = []
+    let c2: u64 = 0
+    for i in 0..alen {
+        let cur = (ua[i].to_u64() << sh) | c2
+        u.push((cur & 65535).to_u32())
+        c2 = cur >> 16
+    }
+    u.push(c2.to_u32())
+    let m = alen - n
+    let qd: Vec<u32> = Vec.with_capacity(m + 1)
+    for z in 0..(m + 1) {
+        qd.push(0)
+    }
+    let vtop = vn[n - 1].to_u64()
+    let base: u64 = 65536
+    // Loop j from m down to 0.
+    for jj in 0..=m {
+        let j = m - jj
+        let un = u[j + n].to_u64()
+        let un1 = u[j + n - 1].to_u64()
+        let qhat: u64 = 0
+        let rhat: u64 = 0
+        if un >= vtop {
+            qhat = base - 1
+            rhat = un * base + un1 - qhat * vtop
+        } else {
+            let num = un * base + un1
+            qhat = num / vtop
+            rhat = num % vtop
+        }
+        if n >= 2 {
+            let vnext = vn[n - 2].to_u64()
+            let un2 = u[j + n - 2].to_u64()
+            let keep: bool = true
+            while keep {
+                if qhat * vnext > rhat * base + un2 {
+                    qhat -= 1
+                    rhat += vtop
+                    if rhat >= base {
+                        keep = false
+                    }
+                } else {
+                    keep = false
+                }
+            }
+        }
+        // Multiply and subtract qhat * vn from u[j .. j+n].
+        let carry2: u64 = 0
+        for i in 0..n {
+            let prod = qhat * vn[i].to_u64() + carry2
+            let plow = prod & 65535
+            let phi = prod >> 16
+            let cur = u[j + i].to_u64()
+            let nd: u64 = 0
+            let b: u64 = 0
+            if cur >= plow {
+                nd = cur - plow
+                b = 0
+            } else {
+                nd = cur + base - plow
+                b = 1
+            }
+            u.items.set(j + i, nd.to_u32())
+            carry2 = phi + b
+        }
+        let topcur = u[j + n].to_u64()
+        let neg = false
+        if topcur >= carry2 {
+            u.items.set(j + n, (topcur - carry2).to_u32())
+        } else {
+            neg = true
+            u.items.set(j + n, (topcur + base - carry2).to_u32())
+        }
+        let qdig = qhat
+        if neg {
+            qdig -= 1
+            let addc: u64 = 0
+            for i in 0..n {
+                let s = u[j + i].to_u64() + vn[i].to_u64() + addc
+                u.items.set(j + i, (s & 65535).to_u32())
+                addc = s >> 16
+            }
+            let tn = u[j + n].to_u64() + addc
+            u.items.set(j + n, (tn & 65535).to_u32())
+        }
+        qd.items.set(j, qdig.to_u32())
+    }
+    // Unnormalize remainder (first n digits of u).
+    let rem: Vec<u32> = []
+    for i in 0..n {
+        let lo = u[i].to_u64() >> sh
+        let hi = if i + 1 < n {
+            (u[i + 1].to_u64() << (16 - sh)) & 65535
+        } else {
+            0
+        }
+        rem.push((lo | hi).to_u32())
+    }
+    while qd.len() > 0 {
+        if qd[qd.len() - 1] != 0 {
+            break
+        }
+        let _ = qd.pop() ?? 0
+    }
+    while rem.len() > 0 {
+        if rem[rem.len() - 1] != 0 {
+            break
+        }
+        let _ = rem.pop() ?? 0
+    }
+    (qd, rem)
+}
+
+pub fn Big.from_be(bytes: [u8]) -> Big {
+    let limbs: Vec<u64> = []
+    let pos = bytes.len()
+    while pos > 0 {
+        let start = if pos > 8 { pos - 8 } else { 0 }
+        let v: u64 = 0
+        for i in start..pos {
+            v = (v << 8) | bytes[i].to_u64()
+        }
+        limbs.push(v)
+        pos = start
+    }
+    Big { limbs: normalize(move limbs) }
+}
+
+pub fn Big.to_be(b: Big) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if b.limbs.len() == 0 {
+        return out
+    }
+    let nl = b.limbs.len()
+    for k in 0..nl {
+        let limb = b.limbs[nl - 1 - k]
+        for j in 0..8 {
+            let sh = (7 - j) * 8
+            out.push(((limb >> sh) & 255).to_u8())
+        }
+    }
+    let first: u64 = 0
+    while first < out.len() && out[first] == 0 {
+        first += 1
+    }
+    let res: Vec<u8> = Vec.with_capacity(out.len() - first)
+    for i in first..out.len() {
+        res.push(out[i])
+    }
+    res
+}
+
+pub fn Big.is_zero(b: Big) -> bool {
+    b.limbs.len() == 0
+}
+
+pub fn Big.cmp(a: Big, b: Big) -> Ordering {
+    cmp_slice(a.limbs.view_of(), b.limbs.view_of())
+}
+
+pub fn Big.add(a: Big, b: Big) -> Big {
+    let n = if a.limbs.len() >= b.limbs.len() {
+        a.limbs.len()
+    } else {
+        b.limbs.len()
+    }
+    let out: Vec<u64> = Vec.with_capacity(n + 1)
+    let i: u64 = 0
+    let carry: u64 = 0
+    while i < n {
+        let av = if i < a.limbs.len() { a.limbs[i] } else { 0 }
+        let bv = if i < b.limbs.len() { b.limbs[i] } else { 0 }
+        let (s, c) = std.u64.add_carry(av, bv, carry)
+        out.push(s)
+        carry = c
+        i += 1
+    }
+    if carry != 0 {
+        out.push(carry)
+    }
+    Big { limbs: out }
+}
+
+pub fn Big.sub(a: Big, b: Big) -> Big {
+    let out: Vec<u64> = Vec.with_capacity(a.limbs.len())
+    let i: u64 = 0
+    let borrow: u64 = 0
+    while i < a.limbs.len() {
+        let av = a.limbs[i]
+        let bv = if i < b.limbs.len() { b.limbs[i] } else { 0 }
+        let (d, bo) = std.u64.sub_borrow(av, bv, borrow)
+        out.push(d)
+        borrow = bo
+        i += 1
+    }
+    Big { limbs: normalize(move out) }
+}
+
+pub fn Big.mul(a: Big, b: Big) -> Big {
+    let na = a.limbs.len()
+    let nb = b.limbs.len()
+    if na == 0 || nb == 0 {
+        return Big.zero()
+    }
+    let res: Vec<u64> = Vec.filled<u64>(na + nb, 0)
+    for i in 0..na {
+        let ai = a.limbs[i]
+        let carry: u64 = 0
+        for j in 0..nb {
+            let bj = b.limbs[j]
+            let lo = ai.wrapping_mul(bj)
+            let hi = ai.mul_hi(bj)
+            let idx = i + j
+            let cur = res[idx]
+            let (s1, c1) = std.u64.add_carry(cur, lo, 0)
+            let (s2, c2) = std.u64.add_carry(s1, carry, 0)
+            res.items.set(idx, s2)
+            carry = hi.wrapping_add(c1).wrapping_add(c2)
+        }
+        res.items.set(i + nb, carry)
+    }
+    Big { limbs: normalize(move res) }
+}
+
+pub fn Big.divmod(a: Big, b: Big) -> (Big, Big) {
+    let bd = to_u32_digits(b)
+    assert(bd.len() > 0)
+    let ad = to_u32_digits(a)
+    if ad.len() < bd.len() {
+        let r = Big { limbs: a.limbs.clone() }
+        return (Big { limbs: [] }, r)
+    }
+    let (qd, rd) = divmod_digits(move ad, move bd)
+    (from_u32_digits(move qd), from_u32_digits(move rd))
+}
+
+pub fn Big.mod(a: Big, m: Big) -> Big {
+    let r = Big.divmod(a, m)
+    r.1
+}
+
+pub fn Big.mod_add(a: Big, b: Big, m: Big) -> Big {
+    let am = if Big.cmp(a, m) is .Less {
+        a.clone()
+    } else {
+        Big.mod(a, m)
+    }
+    let bm = if Big.cmp(b, m) is .Less {
+        b.clone()
+    } else {
+        Big.mod(b, m)
+    }
+    let sum = Big.add(am, bm)
+    if Big.cmp(sum, m) is .Less {
+        sum
+    } else {
+        Big.sub(sum, m)
+    }
+}
+
+pub fn Big.mod_sub(a: Big, b: Big, m: Big) -> Big {
+    let am = if Big.cmp(a, m) is .Less {
+        a.clone()
+    } else {
+        Big.mod(a, m)
+    }
+    let bm = if Big.cmp(b, m) is .Less {
+        b.clone()
+    } else {
+        Big.mod(b, m)
+    }
+    if Big.cmp(am, bm) is .Less {
+        let d = Big.sub(bm, am)
+        Big.sub(m, d)
+    } else {
+        Big.sub(am, bm)
+    }
+}
+
+pub fn Big.mod_mul(a: Big, b: Big, m: Big) -> Big {
+    if Big.is_zero(a) || Big.is_zero(b) {
+        return Big.zero()
+    }
+    let am = if Big.cmp(a, m) is .Less {
+        a.clone()
+    } else {
+        Big.mod(a, m)
+    }
+    let bm = if Big.cmp(b, m) is .Less {
+        b.clone()
+    } else {
+        Big.mod(b, m)
+    }
+    let p = Big.mul(am, bm)
+    Big.mod(p, m)
+}
+
+pub fn Big.mod_inv(a: Big, m: Big) -> Big {
+    let am = Big.mod(a, m)
+    loop (r: Big = m.clone(), newr: Big = am, t: Big = Big.zero(), newt: Big = Big.from_u64(1)) {
+        if Big.is_zero(newr) {
+            assert(Big.cmp(r, Big.from_u64(1)) == .Equal)
+            break t
+        }
+        let qr = Big.divmod(r, newr)
+        let q = qr.0
+        let rem = qr.1
+        let qmod = Big.mod(q, m)
+        let qnt = Big.mod_mul(qmod, newt, m)
+        let nt = Big.mod_sub(t, qnt, m)
+        continue(newr, rem, newt, nt)
+    }
+}
+
+// Multiply by a small u64 and add a small u64; used for decimal parsing.
+priv fn mul_add_u64(a: Big, k: u64, add: u64) -> Big {
+    let out: Vec<u64> = Vec.with_capacity(a.limbs.len() + 1)
+    let carry: u64 = add
+    for i in 0..a.limbs.len() {
+        let lo = a.limbs[i].wrapping_mul(k)
+        let hi = a.limbs[i].mul_hi(k)
+        let (s, c) = std.u64.add_carry(lo, carry, 0)
+        out.push(s)
+        carry = hi.wrapping_add(c)
+    }
+    if carry != 0 {
+        out.push(carry)
+    }
+    Big { limbs: normalize(move out) }
+}
+
+pub fn Big.from_dec(s: str) -> Big {
+    assert(s.len() > 0)
+    let acc = Big.zero()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        assert(c >= '0' && c <= '9')
+        let d = (c - '0').to_u64()
+        acc = mul_add_u64(acc, 10, d)
+    }
+    acc
+}
+
+pub fn Big.to_dec(b: Big) -> str {
+    if Big.is_zero(b) {
+        return "0"
+    }
+    let base = Big.from_u64(1000000000)
+    let chunks: Vec<u64> = []
+    let cur = b.clone()
+    while !Big.is_zero(cur) {
+        let qr = Big.divmod(cur, base)
+        let rem = qr.1
+        let rv = if rem.limbs.len() > 0 { rem.limbs[0] } else { 0 }
+        chunks.push(rv)
+        cur = qr.0
+    }
+    let out: str = ""
+    for k in 0..chunks.len() {
+        let idx = chunks.len() - 1 - k
+        let piece: str = ""
+        piece.push_u64(chunks[idx])
+        if k > 0 {
+            while piece.len() < 9 {
+                piece = "0".concat(piece)
+            }
+        }
+        out.push(piece)
+    }
+    out
+}

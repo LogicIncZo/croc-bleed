@@ -1,0 +1,180 @@
+namespace croc_bleed
+
+priv fn test_hex(v: Vec<u8>) -> str {
+    std.enc.hex_str(v.view_of())
+}
+
+priv fn repeat_u8(n: u64, b: u8) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0..n {
+        v.push(b)
+    }
+    v
+}
+
+test "participant identities match Go reference" {
+    let room = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let id_a = participant_id(room, "receiver")
+    let id_b = participant_id(room, "sender")
+    assert test_hex(id_a) == "1a0000000000000063726f632f7370616b65322f7061727469636970616e742f7632080000000000000002000000000000000d00000000000000706565722d7472616e7366657240000000000000003031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656608000000000000007265636569766572"
+    assert test_hex(id_b) == "1a0000000000000063726f632f7370616b65322f7061727469636970616e742f7632080000000000000002000000000000000d00000000000000706565722d7472616e73666572400000000000000030313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566060000000000000073656e646572"
+}
+
+test "transcript and key schedule match Go reference" {
+    let room = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let init = std.bytes.of_str("receiver-init")
+    let resp = std.bytes.of_str("sender-resp")
+    let salt: Vec<u8> = Vec.with_capacity(32)
+    for i in 0..32 {
+        salt.push(i.to_u8())
+    }
+    let transcript = channel_transcript(room, init, resp, salt)
+    let digest = std.crypto.sha256(transcript)
+    assert std.enc.hex_32(digest) == "e2b0167680f23ca9e28a27074c0b379796384498f0203ff64809c2a564a624aa"
+    let session_key = repeat_u8(32, 0x42u8)
+    let keys = derive_peer_keys(session_key, salt, room, init, resp)?
+    assert std.enc.hex_32(keys.traffic_key) == "15f129d9b94e55d1cd897e2e0dc79e2317a81c3c5b995acc6554dccc08c8b588"
+    assert std.enc.hex_32(keys.confirm_a) == "4a9881177c920472cf4ce04cd3da47568a63ff431c3f51629665768710cfe747"
+    assert std.enc.hex_32(keys.confirm_b) == "fc513433fbac3b212f7b1ba3ba8698217cc4ad223a2ce95e4031775161a50932"
+}
+
+test "xxh64 known vectors" {
+    assert xxh64_base64([]) == "70bbN1HY6Zk="
+    let hello = std.bytes.of_str("hello")
+    assert xxh64_base64(hello) == "JseCfYifbaM="
+    assert verify_xxh64(hello, "JseCfYifbaM=")
+    assert !verify_xxh64(std.bytes.of_str("hellp"), "JseCfYifbaM=")
+    assert !verify_xxh64(hello, "not-base64!")
+}
+
+test "chunk plain and sealed round trip" {
+    provide { std.sys.Random.Fixed } {
+        let key: [u8; 32] = [7; 32]
+        let data = std.bytes.of_str("hello chunk payload")
+        let plain = chunk_plain(65536, data)
+        assert plain.len() == 8 + data.len()
+        assert plain[0] == 0u8 && plain[1] == 0u8 && plain[2] == 1u8
+        let parsed = parse_chunk(plain)?
+        assert parsed.0 == 65536
+        assert std.bytes.eq(parsed.1, data)
+        let sealed = encode_chunk(key, 65536, data, false)?
+        assert sealed.len() == 12 + 16 + 8 + data.len()
+        let decoded = decode_chunk(key, sealed, false)?
+        assert decoded.0 == 65536
+        assert std.bytes.eq(decoded.1, data)
+        let compressed = encode_chunk(key, 0, data, true)?
+        let unpacked = decode_chunk(key, compressed, true)?
+        assert unpacked.0 == 0
+        assert std.bytes.eq(unpacked.1, data)
+    }
+}
+
+test "chunk rejects tampering and short input" {
+    provide { std.sys.Random.Fixed } {
+        let key: [u8; 32] = [7; 32]
+        let data = std.bytes.of_str("hi")
+        let sealed = encode_chunk(key, 0, data, false)?
+        let bad: Vec<u8> = Vec.with_capacity(sealed.len())
+        bad.push_bytes(sealed)
+        let last = bad.len() - 1
+        bad[last] = bad[last] ^ 1u8
+        let code: u64 = try {
+            let _ = decode_chunk(key, bad, false)?
+            0
+        } catch {
+            ChunkError.BadTag | ChunkError.Crypto | ChunkError.BadLength | ChunkError.Decompress | ChunkError.Random => 1
+        }
+        assert code == 1
+        let short_code: u64 = try {
+            let _ = parse_chunk([])?
+            0
+        } catch {
+            ChunkError.BadLength | ChunkError.BadTag | ChunkError.Crypto | ChunkError.Decompress | ChunkError.Random => 1
+        }
+        assert short_code == 1
+    }
+}
+
+test "fileinfo json uses Go field names and omits extras" {
+    let hello = std.bytes.of_str("hello")
+    let fi = make_file_info("a.txt", hello)
+    assert fi.n == "a.txt"
+    assert fi.fr == "./"
+    assert fi.h == "JseCfYifbaM="
+    assert fi.s == 5 && fi.md == 420 && fi.p
+    let files: Vec<FileInfo> = [fi]
+    let info = build_sender_info(move files, true)
+    let text = std.json.encode(info)
+    assert text.contains("\"FilesToTransfer\":[{\"n\":\"a.txt\",\"fr\":\"./\",\"h\":\"JseCfYifbaM=\",\"s\":5,\"md\":420,\"p\":true}]")
+    assert text.contains("\"TotalNumberFolders\":0")
+    assert text.contains("\"MachineID\":\"blood\"")
+    assert text.contains("\"Ask\":false")
+    assert text.contains("\"SendingText\":false")
+    assert text.contains("\"NoCompress\":true")
+    assert text.contains("\"HashAlgorithm\":\"xxhash\"")
+    assert text.contains("\"ReconnectVersion\":0")
+    assert !text.contains("\"m\":")
+    assert !text.contains("\"c\":")
+    assert !text.contains("\"EmptyFoldersToTransfer\"")
+}
+
+test "sender info decodes official-style fields" {
+    let text = "{\"FilesToTransfer\":[{\"n\":\"x.bin\",\"fr\":\"dir/\",\"fs\":\"./x\",\"h\":\"70bbN1HY6Zk=\",\"s\":0,\"m\":\"2024\",\"c\":false,\"e\":false,\"sy\":\"\",\"md\":420,\"tf\":false,\"ig\":false,\"p\":true}],\"EmptyFoldersToTransfer\":null,\"TotalNumberFolders\":0,\"MachineID\":\"other\",\"Ask\":false,\"SendingText\":false,\"NoCompress\":false,\"HashAlgorithm\":\"xxhash\",\"ReconnectVersion\":0,\"NextReconnectRoom\":\"\"}"
+    let info = std.json.decode<SenderInfo>(text)?
+    assert info.files_to_transfer.len() == 1
+    let fi = info.files_to_transfer[0]
+    assert fi.n == "x.bin" && fi.fr == "dir/"
+    assert fi.h == "70bbN1HY6Zk=" && fi.s == 0 && fi.md == 420 && fi.p
+    assert info.machine_id == "other"
+    assert !info.no_compress
+    assert info.hash_algorithm == "xxhash"
+}
+
+test "recipientready json shape" {
+    let req = RemoteFileRequest {
+        current_file_chunk_ranges: Option.Some(Vec.new<u64>()),
+        files_to_transfer_current_num: 2,
+        machine_id: "blood",
+        reconnect_version: 0,
+    }
+    let text = std.json.encode(req)
+    assert text == "{\"CurrentFileChunkRanges\":[],\"FilesToTransferCurrentNum\":2,\"MachineID\":\"blood\",\"ReconnectVersion\":0}"
+}
+
+test "safe paths reject traversal" {
+    let .Some(ok1) = safe_relative_path("./", "a.txt") else {
+        assert(false)
+        return
+    }
+    assert ok1 == "a.txt"
+    let .Some(ok2) = safe_relative_path("dir/", "file.txt") else {
+        assert(false)
+        return
+    }
+    assert ok2 == "dir/file.txt"
+    assert safe_relative_path("../", "x").is_none()
+    assert safe_relative_path("./", "../x").is_none()
+    assert safe_relative_path("./", "a/../../b").is_none()
+    assert safe_relative_path("/", "etc/passwd").is_none()
+    assert safe_relative_path("./", "/etc/passwd").is_none()
+    assert safe_relative_path("", "").is_none()
+    assert safe_relative_path("./", "a\\..\\b").is_none()
+}
+
+test "port and address parsing" {
+    assert parse_u16("9009") == .Some(9009)
+    assert parse_u16(" 19009 ") == .Some(19009)
+    assert parse_u16("65536").is_none()
+    assert parse_u16("abc").is_none()
+    assert parse_u16("").is_none()
+    let .Some(hp) = split_host_port("127.0.0.1:19009") else {
+        assert(false)
+        return
+    }
+    assert hp.0 == "127.0.0.1" && hp.1 == 19009
+    assert split_host_port("nohost").is_none()
+    assert split_host_port(":9009").is_none()
+    let ports = parse_data_ports("9010, 9011,bad,9013")
+    assert ports.len() == 3
+    assert ports[0] == 9010 && ports[1] == 9011 && ports[2] == 9013
+}

@@ -1,0 +1,247 @@
+namespace croc_bleed
+
+const DEFAULT_RELAY: str = "1.getcroc.com:9009"
+const DEFAULT_PASS: str = "pass123"
+
+const USAGE: str = "croc-bleed 0.1.0
+
+Usage:
+  croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]
+  croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] <file>...
+  croc-bleed receive [--relay HOST:PORT] [--pass PASS] <code>
+
+Defaults: relay 1.getcroc.com:9009, pass pass123, bind 127.0.0.1, port 9009,
+data ports 9010,9011,9012,9013.
+"
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { TransferError } {
+    std.sys.Stdio.write_out(text) catch {
+        std.sys.IoError { .. } => fail TransferError.Io,
+    }
+}
+
+priv fn flag_eq(arg: str, prefix: str) -> Option<str> {
+    if arg.starts_with(prefix) {
+        .Some(arg[prefix.len..arg.len].clone())
+    } else {
+        .None
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock } {
+    let args = std.os.args()
+    let res: Result<(), TransferError> = try dispatch(args)
+    match res {
+        .Ok(_) => 0,
+        .Err(err) => match err {
+            TransferError.Usage => {
+                std.sys.Stdio.eprintln(USAGE)
+                2
+            },
+            _ => {
+                std.sys.Stdio.eprintln("croc-bleed: $err")
+                1
+            },
+        },
+    }
+}
+
+priv fn dispatch(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock } fails { TransferError } {
+    if args.len() == 0 {
+        fail TransferError.Usage
+    }
+    let cmd = args[0]
+    if cmd == "relay" {
+        run_relay(args)?
+    } else if cmd == "send" {
+        run_send(args)?
+    } else if cmd == "receive" || cmd == "recv" {
+        run_receive(args)?
+    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        say(USAGE)?
+    } else {
+        fail TransferError.Usage
+    }
+}
+
+priv fn run_relay(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { TransferError } {
+    let bind = "127.0.0.1"
+    let control_port: u16 = 9009
+    let relay_pass = DEFAULT_PASS
+    let data_ports: Vec<u16> = Vec.with_capacity(4)
+    data_ports.push(9010)
+    data_ports.push(9011)
+    data_ports.push(9012)
+    data_ports.push(9013)
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--bind" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            bind = args[i + 1].clone()
+            i += 2
+        } else if flag_eq(a, "--bind=") is .Some(v) {
+            bind = v
+            i += 1
+        } else if a == "--port" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            let .Some(port) = parse_u16(args[i + 1]) else {
+                fail TransferError.Usage
+            }
+            control_port = port
+            i += 2
+        } else if flag_eq(a, "--port=") is .Some(v) {
+            let .Some(port) = parse_u16(v) else {
+                fail TransferError.Usage
+            }
+            control_port = port
+            i += 1
+        } else if a == "--data-ports" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            data_ports = parse_data_ports(args[i + 1])
+            if data_ports.len() == 0 {
+                fail TransferError.Usage
+            }
+            i += 2
+        } else if flag_eq(a, "--data-ports=") is .Some(v) {
+            data_ports = parse_data_ports(v)
+            if data_ports.len() == 0 {
+                fail TransferError.Usage
+            }
+            i += 1
+        } else if a == "--pass" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            relay_pass = args[i + 1].clone()
+            i += 2
+        } else if flag_eq(a, "--pass=") is .Some(v) {
+            relay_pass = v
+            i += 1
+        } else {
+            fail TransferError.Usage
+        }
+    }
+    std.sys.Stdio.eprintln("croc-bleed relay on $bind:$control_port")
+    Relay.serve(bind, control_port, data_ports, relay_pass) catch {
+        std.sys.IoError { .. } => fail TransferError.Io,
+    }
+}
+
+priv fn run_send(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
+    let relay = DEFAULT_RELAY
+    let relay_pass = DEFAULT_PASS
+    let code_opt: Option<str> = .None
+    let files: Vec<str> = Vec.new()
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--relay" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            relay = args[i + 1].clone()
+            i += 2
+        } else if flag_eq(a, "--relay=") is .Some(v) {
+            relay = v
+            i += 1
+        } else if a == "--pass" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            relay_pass = args[i + 1].clone()
+            i += 2
+        } else if flag_eq(a, "--pass=") is .Some(v) {
+            relay_pass = v
+            i += 1
+        } else if a == "--code" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            code_opt = .Some(args[i + 1].clone())
+            i += 2
+        } else if flag_eq(a, "--code=") is .Some(v) {
+            code_opt = .Some(v)
+            i += 1
+        } else if a.starts_with("--") {
+            fail TransferError.Usage
+        } else {
+            files.push(a.clone())
+            i += 1
+        }
+    }
+    if files.len() == 0 {
+        fail TransferError.Usage
+    }
+    let code = if code_opt is .Some(c) {
+        c
+    } else {
+        let random: Vec<u8> = std.sys.Random.bytes(24) catch {
+            std.os.Errno { .. } => fail TransferError.Random,
+        }
+        Code.generate(random)
+    }
+    let _ = Code.relay_index(code, 1)
+    say("Code: $code\n")?
+    say("Relay: $relay\n")?
+    say("Pass: $relay_pass\n")?
+    std.sys.Stdio.eprintln("waiting for receiver...")
+    send_files(relay, relay_pass, code, files)?
+}
+
+priv fn run_receive(args: Vec<str>) -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll } fails { TransferError } {
+    let relay = DEFAULT_RELAY
+    let relay_pass = DEFAULT_PASS
+    let code_opt: Option<str> = .None
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--relay" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            relay = args[i + 1].clone()
+            i += 2
+        } else if flag_eq(a, "--relay=") is .Some(v) {
+            relay = v
+            i += 1
+        } else if a == "--pass" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            relay_pass = args[i + 1].clone()
+            i += 2
+        } else if flag_eq(a, "--pass=") is .Some(v) {
+            relay_pass = v
+            i += 1
+        } else if a == "--code" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            code_opt = .Some(args[i + 1].clone())
+            i += 2
+        } else if flag_eq(a, "--code=") is .Some(v) {
+            code_opt = .Some(v)
+            i += 1
+        } else if a.starts_with("--") {
+            fail TransferError.Usage
+        } else if code_opt.is_none() {
+            code_opt = .Some(a.clone())
+            i += 1
+        } else {
+            fail TransferError.Usage
+        }
+    }
+    let .Some(code) = code_opt else {
+        fail TransferError.Usage
+    }
+    let _ = Code.relay_index(code, 1)
+    std.sys.Stdio.eprintln("waiting for sender...")
+    receive_files(relay, relay_pass, code)?
+}
