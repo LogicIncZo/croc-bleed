@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.28
+        run: |
+          mkdir -p "$HOME/.local/blood"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz" | tar -xz -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+      - name: Ensure clang
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq clang lld
+          fi
+          clang --version
+      - name: Blood check, test, lint
+        run: |
+          blood --version
+          blood check
+          blood test
+          blood lint
+      - name: Build Linux x64 binary
+        run: |
+          blood build --release croc_bleed.main -o croc-bleed-linux-x64
+          ./croc-bleed-linux-x64 --help | head -n 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: croc-bleed-linux-x64-ci
+          path: croc-bleed-linux-x64
