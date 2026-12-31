@@ -4,6 +4,9 @@ A clean-room Blood implementation of the `croc` v11.7.5 wire protocol — the en
 encrypted file transfer tool behind [getcroc.com](https://getcroc.com/).
 
 Docs: **https://logicinczo.github.io/croc-bleed/** · Site: https://send.cashlessconsumer.in · Blog: https://send.cashlessconsumer.in/blog/
+Prebuilt binaries: **https://github.com/LogicIncZo/croc-bleed/releases** (Linux x64 / arm64, macOS arm64, Windows x64).
+
+CI/CD: `.github/workflows/ci.yml` runs `blood check`, `blood test`, `blood lint` and a Linux x64 build on every push/PR; `.github/workflows/release.yml` builds all four targets on `v*` tags and publishes a GitHub Release with `SHA256SUMS.txt`.
 
 Written entirely in [Blood](https://github.com/anomalyco/blood) (0.0.28): no Go, WASM,
 or C crypto dependency. All crypto is from `std.crypto` / `std.hash`, except SPAKE2
