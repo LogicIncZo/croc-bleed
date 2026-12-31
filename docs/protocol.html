@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Protocol — croc-bleed docs</title>
+  <meta name="description" content="croc v11.7.5 wire protocol as implemented by croc-bleed: framing, SPAKE2 layers, key schedule, chunks and the /ws bridge.">
+  <meta property="og:title" content="Protocol — croc-bleed docs">
+  <meta property="og:image" content="https://logiczoinc.github.io/croc-bleed/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="index.html"><img src="brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span><span class="docs-tag">docs</span></a>
+      <nav class="top">
+        <a href="index.html">Overview</a>
+        <a href="protocol.html" class="active">Protocol</a>
+        <a href="cli.html">CLI &amp; relay</a>
+        <a href="hosting.html">Hosting</a>
+        <a href="limitations.html">Limitations</a>
+        <a href="https://send.cashlessconsumer.in/blog/">Blog</a>
+        <a href="https://github.com/LogicIncZo/croc-bleed">GitHub</a>
+        <a href="https://send.cashlessconsumer.in/">Try it →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">protocol</div>
+      <h1>How croc-bleed speaks croc</h1>
+      <p class="lede">croc-bleed implements the v11.7.5 subset where both peers advertise no optional features. This is the classical SPAKE2 v2 path — post-quantum is not supported yet.</p>
+    </section>
+
+    <h2>Frames and messages</h2>
+    <p>Every TCP payload — relay control, relay data, or peer control — uses the same frame:</p>
+    <pre><code>"croc" (4 bytes) + uint32 little-endian length + payload</code></pre>
+    <p>The payload cap is 64 MiB. Keepalives are framed payloads containing a single <code>0x01</code> byte, skipped by every connection. Once a relay pairs two peers it stops parsing and pipes bytes verbatim.</p>
+    <p>Control messages are JSON with <code>t</code>, <code>v</code>, <code>m</code>, <code>b</code>, <code>b2</code>, <code>n</code>, <code>f</code> fields (<code>b</code>/<code>b2</code> standard padded base64). Every control message is raw-DEFLATE compressed — even unencrypted ones — and, once the peer traffic key exists, sealed with AES-256-GCM as <code>nonce(12) || ciphertext || tag(16)</code>, no AAD.</p>
+
+    <h2>Two SPAKE2 layers</h2>
+    <h3>1. Relay handshake — SIEC255 SPAKE2</h3>
+    <p>Client and relay run SPAKE2 over SIEC255 with the fixed weak password <code>[1,2,3]</code>. The client generates an 8-byte salt; both derive <code>strongKey = SHA256(pw ‖ Xu‖Xv‖Yu‖Yv‖Zu‖Zv)</code>, then <code>PBKDF2-HMAC-SHA256(strongKey, salt, 100, 32)</code>. Password, room, banner and status are AES-GCM frames. The relay banner is the comma-joined list of data ports; the relay also reports the peer address it saw.</p>
+    <h3>2. Peer handshake — P-384 SPAKE2 v2</h3>
+    <p>The receiver initiates. Both sides build identity-bound transcripts (purpose <code>peer-transfer</code>, room, ordered role labels <code>receiver</code>/<code>sender</code>). The sender picks a 32-byte salt. From the SPAKE2 session key and a framed transcript, HKDF-SHA256 derives 96 bytes: traffic key, confirm-A key, confirm-B key. HMAC-SHA256 over the transcript confirms each side before metadata moves.</p>
+
+    <h2>Moving the file</h2>
+    <ol>
+      <li>Receiver opens data rooms <code>&lt;room&gt;-0</code>, <code>&lt;room&gt;-1</code>, … one per port in the relay banner, then the peers confirm with <code>externalip</code>.</li>
+      <li>Sender offers <code>fileinfo</code> containing <code>SenderInfo</code>: a list of <code>FileInfo</code> entries with name, size, and a base64 8-byte big-endian XXH64 hash.</li>
+      <li>For each file the receiver replies <code>recipientready</code>, then the sender streams chunks: <code>uint64 LE absolute offset || up to 32768 bytes of data</code>.</li>
+      <li>Each chunk is optionally raw-DEFLATEd, sealed with AES-256-GCM under the traffic key (fresh 12-byte nonce), and written as a croc frame on any data connection. Chunks are position-tagged, so order and socket do not matter.</li>
+      <li>After all bytes land, the receiver verifies XXH64, sends <code>close-sender</code>, and the sender answers <code>close-recipient</code>. After the last file both sides exchange <code>finished</code>.</li>
+    </ol>
+
+    <h2>The web bridge</h2>
+    <p>Browsers cannot open raw TCP sockets, so the official web client talks to <code>/ws</code> on the same origin. The endpoint is a dumb byte pipe: it dials the relay's control or data port and copies bytes both ways. Client-to-server WebSocket binary messages carry croc frames; server-to-client, each TCP read of up to 64 KiB becomes one binary message. <code>web.blood</code> implements this with a single Poll loop: HTTP/1.1 parsing, static files with SPA fallback, <code>/config.js</code>, <code>/healthz</code>, RFC6455 handshake/framing, ping/pong, fragmentation, port/address allowlists, and Origin checks.</p>
+
+    <h2>Compatibility traps</h2>
+    <ul>
+      <li>The relay handshake has the <strong>client</strong> generate the salt.</li>
+      <li><code>pake-confirm</code> is sent <strong>unencrypted</strong> (still raw-DEFLATE framed) by official v11.7.5 peers.</li>
+      <li>Keepalives are framed <code>0x01</code> payloads, not raw bytes.</li>
+      <li>Official receivers run a local-IP probe (<code>pake1</code>/<code>pake2</code>, then encrypted <code>ips?</code>) before the normal handshake; a sender must answer it or the receiver stalls.</li>
+      <li>A relay must drain readable data on hangup before closing, or a peer's final frame can be lost.</li>
+    </ul>
+
+    <div class="note"><strong>Post-quantum note:</strong> croc-bleed does not advertise <code>pake-pq-v3</code> and cannot speak <code>pqpake</code>. SPAKE2 v2 over P-384 is the only peer handshake today. See <a href="limitations.html">Limitations</a>.</div>
+
+    <div class="page-nav">
+      <a href="index.html">← Overview</a>
+      <a href="cli.html">CLI &amp; relay →</a>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed docs · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a></span>
+    </div>
+  </footer>
+</body>
+</html>

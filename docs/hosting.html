@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hosting — croc-bleed docs</title>
+  <meta name="description" content="Hosting croc-bleed: lean stack, memory, CPU and hardware requirements, TLS edge and bandwidth notes.">
+  <meta property="og:title" content="Hosting — croc-bleed docs">
+  <meta property="og:image" content="https://logiczoinc.github.io/croc-bleed/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="index.html"><img src="brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span><span class="docs-tag">docs</span></a>
+      <nav class="top">
+        <a href="index.html">Overview</a>
+        <a href="protocol.html">Protocol</a>
+        <a href="cli.html">CLI &amp; relay</a>
+        <a href="hosting.html" class="active">Hosting</a>
+        <a href="limitations.html">Limitations</a>
+        <a href="https://send.cashlessconsumer.in/blog/">Blog</a>
+        <a href="https://github.com/LogicIncZo/croc-bleed">GitHub</a>
+        <a href="https://send.cashlessconsumer.in/">Try it →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">hosting</div>
+      <h1>A lean stack</h1>
+      <p class="lede">Two small Blood processes and a minimal TLS edge. No database, no object storage, no build toolchain at runtime, and no state to back up.</p>
+    </section>
+
+    <div class="note"><strong>These docs are static:</strong> this site is hosted on GitHub Pages. The relay and <code>/ws</code> bridge cannot run there — they need a host that can accept TCP/WebSocket connections. See <a href="#static-docs">Static docs on GitHub Pages</a>.</div>
+
+    <h2>The stack</h2>
+    <table>
+      <tr><th>Layer</th><th>What it is</th><th>Footprint</th></tr>
+      <tr><td>Relay</td><td><code>croc-bleed relay</code>, Blood, bound to <code>127.0.0.1:9009</code> + data ports <code>9010–9013</code></td><td>~3 MB RSS</td></tr>
+      <tr><td>Web server</td><td><code>croc-bleed web</code>, Blood, bound to <code>127.0.0.1:9014</code>; serves <code>webdist/</code> + <code>/ws</code> bridge</td><td>~4.4 MB RSS</td></tr>
+      <tr><td>TLS edge</td><td>a minimal reverse proxy or platform TLS terminator (HTTPS + WebSocket upgrade)</td><td>whatever you already run</td></tr>
+      <tr><td>Disk</td><td>one ~1.3 MB binary + ~13 MB web client assets</td><td>~15 MB</td></tr>
+    </table>
+    <p>The relay never listens publicly in this layout: browsers connect to the web server's <code>/ws</code> endpoint, which copies encrypted frames to the local relay. Only 80/443 need to be reachable from the internet. If you only need CLI transfers, skip the web server and expose the relay's TCP ports directly (control port plus data ports; five TCP ports by default).</p>
+
+    <h2>Hardware constraints</h2>
+    <ul>
+      <li><strong>Memory:</strong> under 10 MB RSS for the two Blood processes combined. Any 1 vCPU / 256–512 MB host is far more than enough.</li>
+      <li><strong>CPU:</strong> effectively idle without a transfer; loops sleep until a socket is ready. During transfers CPU scales with throughput because the relay copies bytes.</li>
+      <li><strong>Network:</strong> bandwidth is the real limit. Every byte crosses the host twice (sender → relay → receiver), all end-to-end encrypted. Nothing is decrypted, hashed or written to disk by the relay.</li>
+      <li><strong>Disk:</strong> ~15 MB; no storage volume or database. Files are never persisted.</li>
+      <li><strong>TLS edge:</strong> allow WebSocket upgrades, disable proxy buffering for <code>/ws</code>, and keep read timeouts long. Certificate renewal needs an ACME client (HTTP-01 on port 80, or DNS-01).</li>
+      <li><strong>Addressing:</strong> if the host's public IP can change, point a DNS <code>A</code> record at it and update it when the address changes.</li>
+    </ul>
+
+    <h2 id="static-docs">Static docs on GitHub Pages</h2>
+    <p>This documentation site is plain HTML/CSS served from GitHub Pages at <code>https://logiczoinc.github.io/croc-bleed/</code>. GitHub Pages has no server runtime or WebSocket proxy, so it is suitable for the docs, landing page, and static client assets — but a live transfer still requires a relay host (the <code>croc-bleed web</code> server, either self-hosted or a shared instance like <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a>).</p>
+
+    <h2>Keeping it leaner</h2>
+    <ul>
+      <li>Run the relay on loopback and bridge browsers through the web server — one public port.</li>
+      <li>Skip the TLS edge entirely if your hosting platform terminates HTTPS for you.</li>
+      <li>Skip the web server if you only need CLI transfers.</li>
+      <li>Everything that handles transfer bytes (relay and web server) is Blood; only the TLS terminator is outside the Blood implementation today.</li>
+    </ul>
+
+    <div class="note"><strong>Post-quantum note:</strong> croc-bleed currently supports classical SPAKE2 v2 only — post-quantum key exchange (PQC) is not supported yet.</div>
+
+    <div class="page-nav">
+      <a href="cli.html">← CLI &amp; relay</a>
+      <a href="limitations.html">Limitations →</a>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed docs · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a></span>
+    </div>
+  </footer>
+</body>
+</html>

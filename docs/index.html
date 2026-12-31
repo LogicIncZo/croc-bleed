@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>croc-bleed docs — clean-room croc in pure Blood</title>
+  <meta name="description" content="Documentation for croc-bleed: a clean-room implementation of the croc v11.7.5 encrypted file transfer protocol in Blood.">
+  <meta property="og:title" content="croc-bleed docs">
+  <meta property="og:description" content="Protocol, CLI, relay, web server and hosting docs for croc-bleed.">
+  <meta property="og:image" content="https://logiczoinc.github.io/croc-bleed/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="index.html"><img src="brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span><span class="docs-tag">docs</span></a>
+      <nav class="top">
+        <a href="index.html" class="active">Overview</a>
+        <a href="protocol.html">Protocol</a>
+        <a href="cli.html">CLI &amp; relay</a>
+        <a href="hosting.html">Hosting</a>
+        <a href="limitations.html">Limitations</a>
+        <a href="https://send.cashlessconsumer.in/blog/">Blog</a>
+        <a href="https://github.com/LogicIncZo/croc-bleed">GitHub</a>
+        <a href="https://send.cashlessconsumer.in/">Try it →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">croc-bleed documentation</div>
+      <h1>clean-room croc in pure Blood.</h1>
+      <p class="lede">croc-bleed is an independent implementation of the <a href="https://getcroc.com/">croc</a> v11.7.5 end-to-end encrypted file-transfer protocol, written in <a href="https://github.com/anomalyco/blood">Blood</a>. One small native binary provides a relay, a CLI, and a web server for the official browser client.</p>
+      <p><a class="brand" href="https://send.cashlessconsumer.in/" style="display:inline-flex">Open send.cashlessconsumer.in →</a></p>
+    </section>
+
+    <div class="note"><strong>Post-quantum note:</strong> croc-bleed currently supports classical SPAKE2 v2 only — post-quantum key exchange (PQC / <code>pqpake</code> / ML-KEM) is not supported yet.</div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Protocol</h3>
+        <p>Framing, the two SPAKE2 layers, chunk flow, the /ws web bridge, and compatibility traps.</p>
+        <a href="protocol.html">Read protocol docs →</a>
+      </div>
+      <div class="card">
+        <h3>CLI &amp; relay</h3>
+        <p>Commands, flags, code phrases, and running relay / send / receive / web locally.</p>
+        <a href="cli.html">Read CLI docs →</a>
+      </div>
+      <div class="card">
+        <h3>Hosting</h3>
+        <p>Lean stack, memory and hardware requirements, TLS edge, and bandwidth notes.</p>
+        <a href="hosting.html">Read hosting docs →</a>
+      </div>
+      <div class="card">
+        <h3>Limitations</h3>
+        <p>What is not implemented yet — including post-quantum key exchange.</p>
+        <a href="limitations.html">Read limitations →</a>
+      </div>
+      <div class="card">
+        <h3>Blog</h3>
+        <p>Announcement, protocol tour and hosting notes on the croc-bleed blog.</p>
+        <a href="https://send.cashlessconsumer.in/blog/">Visit the blog →</a>
+      </div>
+      <div class="card">
+        <h3>Source</h3>
+        <p>All Blood sources, tests, brand assets and docs on GitHub.</p>
+        <a href="https://github.com/LogicIncZo/croc-bleed">LogicIncZo/croc-bleed →</a>
+      </div>
+    </div>
+
+    <h2>What croc-bleed does</h2>
+    <ul>
+      <li><strong>Relay:</strong> <code>croc-bleed relay</code> speaks croc's TCP framing, SIEC255 SPAKE2 handshake, PBKDF2/AES-GCM room authentication, room pairing and opaque byte pipe.</li>
+      <li><strong>CLI:</strong> <code>send</code> / <code>receive</code> with P-384 identity-bound SPAKE2 v2, HKDF key schedule, confirm tags, file metadata and position-tagged AES-GCM chunks verified with XXH64.</li>
+      <li><strong>Web:</strong> <code>croc-bleed web</code> serves the official v11.7.5 browser client, <code>/config.js</code>, <code>/healthz</code>, branded landing/app pages, the croc-bleed blog, and the <code>/ws</code> WebSocket-to-relay bridge.</li>
+      <li><strong>Code phrases:</strong> the 7,223-word v11.7.5 wordlist, 3-word / 4-word / legacy parsing, SHA-256 room derivation.</li>
+    </ul>
+
+    <h2>Quick verification</h2>
+    <pre><code>blood check &amp;&amp; blood test &amp;&amp; blood lint
+blood build croc_bleed.main -o croc-bleed</code></pre>
+    <p>Verified with 37 unit tests (including exact Go <code>pake/v3.2.2</code> deterministic SPAKE2 vectors for SIEC255 and P-384), byte-for-byte interop with the official croc v11.7.5 CLI in both directions, and browser transfers through the official v11.7.5 web client.</p>
+
+    <blockquote><p>croc-bleed stands on croc's design. The original croc — the software behind <a href="https://getcroc.com/">getcroc.com</a> — is by Zack Scholl. See its <a href="https://getcroc.com/blog/">blog</a> and <a href="https://github.com/schollz/croc">source</a>.</p></blockquote>
+
+    <div class="page-nav">
+      <a href="protocol.html">Protocol →</a>
+      <a href="cli.html">CLI &amp; relay →</a>
+      <a href="hosting.html">Hosting →</a>
+      <a href="limitations.html">Limitations →</a>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed docs · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a> · <a href="https://send.cashlessconsumer.in/blog/">croc-bleed blog</a></span>
+    </div>
+  </footer>
+</body>
+</html>

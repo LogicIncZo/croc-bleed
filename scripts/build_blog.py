@@ -224,6 +224,7 @@ def page(title: str, description: str, body: str, *, active: str = "blog", canon
     nav = [
         ("/", "Transfer", active == "app"),
         ("/blog/", "Blog", active == "blog"),
+        ("https://logiczoinc.github.io/croc-bleed/", "Docs", False),
         (REPO, "GitHub", False),
         (ORIGINAL, "Original croc", False),
     ]
@@ -262,7 +263,7 @@ def page(title: str, description: str, body: str, *, active: str = "blog", canon
   <footer class="site">
     <div class="wrap row">
       <span>croc-bleed · clean-room croc in pure Blood · <a href="{SITE}/">send.cashlessconsumer.in</a></span>
-      <span><a href="{REPO}">source</a> · <a href="{ORIGINAL}">original croc</a> · <a href="{ORIGINAL_BLOG}">croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
+      <span><a href="https://logiczoinc.github.io/croc-bleed/">docs</a> · <a href="{REPO}">source</a> · <a href="{ORIGINAL}">original croc</a> · <a href="{ORIGINAL_BLOG}">croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
     </div>
   </footer>
 </body>

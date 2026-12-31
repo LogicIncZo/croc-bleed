@@ -83,7 +83,7 @@ BRAND_BAR = """<div id="cb-brandbar">
         <a class="cb-logo" href="/"><img src="/brand/mark.svg" alt=""><span>croc<span class="cb-bleed">-bleed</span></span></a>
         <span class="cb-tag">clean-room croc in pure Blood</span>
         <span class="cb-pqc" title="Post-quantum key exchange is not supported yet">SPAKE2 · no PQC yet</span>
-        <nav><a href="/">Home</a><a href="/blog/">Blog</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a><a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a></nav>
+        <nav><a href="/">Home</a><a href="/blog/">Blog</a><a href="https://logiczoinc.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a><a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a></nav>
       </div>
     </div>"""
 

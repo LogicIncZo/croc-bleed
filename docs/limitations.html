@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Limitations — croc-bleed docs</title>
+  <meta name="description" content="What croc-bleed does not implement yet: no post-quantum key exchange, legacy SPAKE2 v2 subset and more.">
+  <meta property="og:title" content="Limitations — croc-bleed docs">
+  <meta property="og:image" content="https://logiczoinc.github.io/croc-bleed/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="index.html"><img src="brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span><span class="docs-tag">docs</span></a>
+      <nav class="top">
+        <a href="index.html">Overview</a>
+        <a href="protocol.html">Protocol</a>
+        <a href="cli.html">CLI &amp; relay</a>
+        <a href="hosting.html">Hosting</a>
+        <a href="limitations.html" class="active">Limitations</a>
+        <a href="https://send.cashlessconsumer.in/blog/">Blog</a>
+        <a href="https://github.com/LogicIncZo/croc-bleed">GitHub</a>
+        <a href="https://send.cashlessconsumer.in/">Try it →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">limitations</div>
+      <h1>What is not supported yet</h1>
+      <p class="lede">croc-bleed implements the legacy SPAKE2 v2, non-bundle subset of croc v11.7.5. That is the part official peers fall back to when a client advertises no extra features.</p>
+    </section>
+
+    <div class="note"><strong>Post-quantum key exchange (PQC) is not supported yet.</strong> The Blood client and relay implement classical SPAKE2 v2 over P-384 only. They do not advertise <code>pake-pq-v3</code> and cannot speak <code>pqpake</code> / ML-KEM. Official peers using <code>--pake auto</code> downgrade to SPAKE2; peers forced to <code>--pake pq</code> cannot interoperate. The official browser client's experimental post-quantum toggle only works between two official browser peers; it does not interoperate with the Blood CLI.</div>
+
+    <h2>Protocol features not implemented</h2>
+    <ul>
+      <li><strong>Post-quantum handshake</strong> (<code>pqpake</code>, ML-KEM-1024, <code>pake-pq-v3</code>) — not yet.</li>
+      <li><strong>SAS confirmation</strong> (<code>sas-b256-v1</code>, <code>--confirm</code>) — official peers forced to confirmation cannot interoperate.</li>
+      <li><strong>Stored transfers</strong> (<code>--store-dir</code>, <code>croc store</code>): the web server reports <code>store.enabled=false</code>.</li>
+      <li><strong>Bundles</strong> (<code>small-file-bundles-v1</code>, <code>native-file-bundles-v2</code>).</li>
+      <li><strong>Resume ranges</strong>: receivers request whole files only; chunk-range resume is not implemented.</li>
+      <li><strong>Folders and symlinks</strong>: regular files and zero-length files only; empty folders/symlinks are not handled.</li>
+      <li><strong>SSH join</strong> (<code>croc ssh</code>) and the SSH WebAssembly runtime are absent.</li>
+      <li><strong>In-browser Blood client</strong>: the browser client served at <code>/app/</code> is the official v11.7.5 web client, branded; a native Blood WASM client is not built yet.</li>
+    </ul>
+
+    <h2>Implementation limits</h2>
+    <ul>
+      <li>The relay reports the peer address as <code>127.0.0.1:0</code> (Blood's <code>std.sys.Net</code> exposes no remote-peer API).</li>
+      <li>Sender and receiver buffer each whole file in memory; the relay streams opaque bytes without buffering files.</li>
+      <li><code>--relay</code> parses <code>host:port</code>, not bracketed IPv6.</li>
+      <li>Blood's own cryptography and TLS are early pre-alpha and unaudited; do not treat this as production-grade cryptography.</li>
+      <li>The web server's inbound WebSocket frame cap is <code>64 MiB + 64</code> (oversize closes with 1009) rather than truly unlimited.</li>
+    </ul>
+
+    <blockquote><p>croc-bleed stands on croc's design. The original croc — the software behind <a href="https://getcroc.com/">getcroc.com</a> — is by Zack Scholl. See its <a href="https://getcroc.com/blog/">blog</a> and <a href="https://github.com/schollz/croc">source</a>.</p></blockquote>
+
+    <div class="page-nav">
+      <a href="hosting.html">← Hosting</a>
+      <a href="index.html">Overview →</a>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed docs · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a></span>
+    </div>
+  </footer>
+</body>
+</html>

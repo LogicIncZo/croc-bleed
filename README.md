@@ -3,6 +3,8 @@
 A clean-room Blood implementation of the `croc` v11.7.5 wire protocol — the end-to-end
 encrypted file transfer tool behind [getcroc.com](https://getcroc.com/).
 
+Docs: **https://logiczoinc.github.io/croc-bleed/** · Site: https://send.cashlessconsumer.in · Blog: https://send.cashlessconsumer.in/blog/
+
 Written entirely in [Blood](https://github.com/anomalyco/blood) (0.0.28): no Go, WASM,
 or C crypto dependency. All crypto is from `std.crypto` / `std.hash`, except SPAKE2
 elliptic-curve arithmetic implemented in `bigint.blood` + `ec.blood` + `spake2.blood`.

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLI &amp; relay — croc-bleed docs</title>
+  <meta name="description" content="croc-bleed command line: relay, send, receive and web subcommands, flags, and code phrases.">
+  <meta property="og:title" content="CLI &amp; relay — croc-bleed docs">
+  <meta property="og:image" content="https://logiczoinc.github.io/croc-bleed/brand/og.png">
+  <meta name="theme-color" content="#0b0e11">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="index.html"><img src="brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span><span class="docs-tag">docs</span></a>
+      <nav class="top">
+        <a href="index.html">Overview</a>
+        <a href="protocol.html">Protocol</a>
+        <a href="cli.html" class="active">CLI &amp; relay</a>
+        <a href="hosting.html">Hosting</a>
+        <a href="limitations.html">Limitations</a>
+        <a href="https://send.cashlessconsumer.in/blog/">Blog</a>
+        <a href="https://github.com/LogicIncZo/croc-bleed">GitHub</a>
+        <a href="https://send.cashlessconsumer.in/">Try it →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">cli &amp; relay</div>
+      <h1>Build and run</h1>
+      <p class="lede">One Blood package produces the binary with four subcommands: <code>relay</code>, <code>send</code>, <code>receive</code>, and <code>web</code>.</p>
+    </section>
+
+    <pre><code>blood check &amp;&amp; blood test &amp;&amp; blood lint
+blood build croc_bleed.main -o croc-bleed</code></pre>
+
+    <h2>relay</h2>
+    <pre><code>./croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]</code></pre>
+    <p>Defaults: <code>--bind 127.0.0.1</code>, <code>--port 9009</code>, data ports <code>9010,9011,9012,9013</code>, pass <code>pass123</code>. The relay pairs two peers in a room, sends <code>0x01</code> keepalives while waiting, answers framed <code>ping</code> with <code>pong</code>, enforces the relay password, and pipes bytes opaquely once paired. Change the shared password outside local testing.</p>
+
+    <h2>send</h2>
+    <pre><code>./croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] &lt;file&gt;...</code></pre>
+    <p>Waits for a receiver, negotiates the peer handshake, offers <code>fileinfo</code>, and streams chunks. If <code>--code</code> is omitted it generates a three-word code from the v11.7.5 wordlist. Chains can be 3 words, 4 words, or legacy ≥6-character strings.</p>
+
+    <h2>receive</h2>
+    <pre><code>./croc-bleed receive [--relay HOST:PORT] [--pass PASS] &lt;code&gt;</code></pre>
+    <p>Connects, authenticates the code, accepts the offer, writes files into the current directory (path traversal is rejected), verifies each file's XXH64, and sends <code>finished</code>.</p>
+
+    <h2>web</h2>
+    <pre><code>./croc-bleed web --bind 127.0.0.1:9014 --public localhost:9014 \
+  --relay-host 127.0.0.1 --relay-port 9009 \
+  --ports 9009,9010,9011,9012,9013 --pass pass123 --dist webdist</code></pre>
+    <p>Serves the branded landing page at <code>/</code>, the official v11.7.5 web client at <code>/app/</code>, the croc-bleed blog at <code>/blog/</code>, <code>/config.js</code>, <code>/healthz</code>, and the <code>/ws</code> WebSocket-to-relay bridge. Open <code>http://localhost:9014/</code> in a browser, or <code>/?code=&lt;code&gt;</code> for a receive link. Flags: <code>--bind</code>, <code>--public</code>, <code>--relays</code>, <code>--ports</code>, <code>--pass</code>, <code>--dist</code>, <code>--relay-host</code>, <code>--relay-port</code>.</p>
+
+    <h2>Using it with the official CLI</h2>
+    <p>The official croc CLI interoperates in both directions over a croc-bleed relay:</p>
+    <pre><code># official croc -> croc-bleed
+croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.bin
+./croc-bleed receive --relay 127.0.0.1:9009 --pass pass123 word-one-two
+
+# croc-bleed -> official croc
+./croc-bleed send --relay 127.0.0.1:9009 --pass pass123 --code word-one-two file.bin
+croc --relay 127.0.0.1:9009 --pass pass123 --yes word-one-two</code></pre>
+    <p>Official croc receive uses <code>croc [flags] &lt;code&gt;</code>, not <code>croc receive &lt;code&gt;</code>. Official peers forced to <code>--pake pq</code> or <code>--confirm</code> cannot interoperate with croc-bleed today.</p>
+
+    <div class="note"><strong>Post-quantum note:</strong> the Blood client and relay implement classical SPAKE2 v2 only — PQC is not supported yet.</div>
+
+    <div class="page-nav">
+      <a href="protocol.html">← Protocol</a>
+      <a href="hosting.html">Hosting →</a>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="wrap row">
+      <span>croc-bleed docs · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
+      <span><a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a></span>
+    </div>
+  </footer>
+</body>
+</html>
