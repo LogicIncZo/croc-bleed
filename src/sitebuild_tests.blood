@@ -41,7 +41,7 @@ const TEST_APP_HTML: str = r#"<!doctype html>
 "#
 
 /// Old -> new literal pairs the SPA entry bundle rewrite must apply.
-const TEST_BUNDLE_RULES: [(str, str); 14] = [
+const TEST_BUNDLE_RULES: [(str, str); 16] = [
     (r#"site:{url:`https://getcroc.com`,name:`croc`,locale:`en_US`,language:`en-US`,authorName:`Zackary Scholl`,authorUrl:`https://schollz.com/`,publisherName:`croc`,projectUrl:`https://infinitedigits.co/croc/`,repositoryUrl:`https://github.com/schollz/croc`,logo:`/croc.png`}"#, r#"site:{url:`https://send.cashlessconsumer.in`,name:`croc-bleed`,locale:`en_US`,language:`en-US`,authorName:`LogicIncZo`,authorUrl:`https://github.com/LogicIncZo`,publisherName:`croc-bleed`,projectUrl:`https://github.com/LogicIncZo/croc-bleed`,repositoryUrl:`https://github.com/LogicIncZo/croc-bleed`,logo:`/brand/mark.svg`}"#),
     (r#"var dc=`https://infinitedigits.co/croc/`,fc=`https://github.com/schollz/croc`;"#, r#"var dc=`https://logicinczo.github.io/croc-bleed/`,fc=`https://github.com/LogicIncZo/croc-bleed`;"#),
     (r#"var Bo=`https://github.com/schollz/croc/releases/latest`,Vo=`https://api.github.com/repos/schollz/croc/releases/latest`;"#, r#"var Bo=`https://github.com/LogicIncZo/croc-bleed/releases/latest`,Vo=`https://api.github.com/repos/LogicIncZo/croc-bleed/releases/latest`;"#),
@@ -56,6 +56,8 @@ const TEST_BUNDLE_RULES: [(str, str); 14] = [
     (r#"sameAs:[`https://github.com/schollz`]"#, r#"sameAs:[`https://github.com/LogicIncZo`]"#),
     (r#"license:`https://github.com/schollz/croc/blob/main/LICENSE`"#, r#"license:`https://github.com/LogicIncZo/croc-bleed`"#),
     (r#"name:`croc`,item:`${W}/`"#, r#"name:`croc-bleed`,item:`${W}/`"#),
+    (r#"(0,A.jsxs)(`span`,{children:[`hosted with`,` `,(0,A.jsx)(`a`,{href:`https://disco.cloud`,target:`_blank`,rel:`noopener noreferrer`,children:`disco`})]})"#, r#"(0,A.jsx)(`a`,{href:`https://github.com/LogicIncZo/croc-bleed/releases/latest`,target:`_blank`,rel:`noopener noreferrer`,children:`releases`})"#),
+    (r#"Ns=[{description:`local weather, minus clutter`,href:`https://wthrtxt.com`,name:`wthrtxt`},{description:`write, read anywhere`,href:`https://cowyo.com`,name:`cowyo`},{description:`yes/no alerts when websites change`,href:`https://yesnotice.com`,name:`yesnotice`},{description:`find a piano wherever you are`,href:`https://pianos.pub`,name:`pianos.pub`},{description:`strange roadside detours`,href:`https://makemydrivefun.com`,name:`makemydrivefun`},{description:`claymation in browsers`,href:`https://makestopmotion.com`,name:`makestopmotion`}];"#, r#"Ns=[{description:`consumer collective on digital payments in India`,href:`https://www.cashlessconsumer.in/`,name:`CashlessConsumer`},{description:`check an Indian bank's .bank.in protection and cyber incident record`,href:`https://bankregistry.cashlessconsumer.in/`,name:`Bankregistry`},{description:`security investigations: .bank.in audits, breach verification, FASTag probes`,href:`https://cyber.cashlessconsumer.in/`,name:`Cyber`},{description:`AI-powered fintech intelligence for India`,href:`https://watch.cashlessconsumer.in/`,name:`Cashless Watch`},{description:`India's fintech SROs, tracked`,href:`https://srotrac.cashlessconsumer.in/`,name:`SROTrac`},{description:`India's financial regulators, tracked`,href:`https://regtrac.cashlessconsumer.in/`,name:`RegTrac`},{description:`who lobbies India's financial regulators`,href:`https://lobbywatch.cashlessconsumer.in/`,name:`LobbyWatch`},{description:`CashlessConsumer code and tools`,href:`https://github.com/CashlessConsumer`,name:`GitHub`},{description:`CashlessConsumer talks and study circles`,href:`https://www.youtube.com/@cashlessconsumer`,name:`YouTube`},{description:`@CashlessCnsmr on X`,href:`https://x.com/CashlessCnsmr`,name:`X`},{description:`CashlessConsumer blog and analysis`,href:`https://medium.com/cashlessconsumer`,name:`Medium`}];"#),
 ]
 
 priv fn fixture_path(base: str, rel: str) -> str {
@@ -265,6 +267,29 @@ test "sitebuild brands app shell and rewrites SPA bundle and cross-asset referen
         assert !new_entry.contains("https://infinitedigits.co/croc/")
         assert !new_entry.contains("https://github.com/sponsors/schollz")
         assert !new_entry.contains("Zackary Scholl")
+        assert new_entry.contains(r#"(0,A.jsx)(`a`,{href:`https://github.com/LogicIncZo/croc-bleed/releases/latest`,target:`_blank`,rel:`noopener noreferrer`,children:`releases`})"#)
+        assert new_entry.contains("https://www.cashlessconsumer.in/")
+        assert new_entry.contains("https://bankregistry.cashlessconsumer.in/")
+        assert new_entry.contains("https://cyber.cashlessconsumer.in/")
+        assert new_entry.contains("https://watch.cashlessconsumer.in/")
+        assert new_entry.contains("https://srotrac.cashlessconsumer.in/")
+        assert new_entry.contains("https://regtrac.cashlessconsumer.in/")
+        assert new_entry.contains("https://lobbywatch.cashlessconsumer.in/")
+        assert new_entry.contains("https://github.com/CashlessConsumer")
+        assert new_entry.contains("https://www.youtube.com/@cashlessconsumer")
+        assert new_entry.contains("https://x.com/CashlessCnsmr")
+        assert new_entry.contains("https://medium.com/cashlessconsumer")
+        assert !new_entry.contains("disco.cloud")
+        assert !new_entry.contains("hosted with")
+        assert !new_entry.contains("wthrtxt.com")
+        assert !new_entry.contains("cowyo.com")
+        assert !new_entry.contains("yesnotice.com")
+        assert !new_entry.contains("pianos.pub")
+        assert !new_entry.contains("makemydrivefun.com")
+        assert !new_entry.contains("makestopmotion.com")
+        assert !new_entry.contains("DPI Watch")
+        assert !new_entry.contains("Mastodon")
+        assert !new_entry.contains("freeradical.zone")
 
         let chunk = std.sys.Fs.read_text(fixture_path(dist, "assets/chunk.js"))?
         assert chunk.contains(new_name)

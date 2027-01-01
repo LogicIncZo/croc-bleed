@@ -4,6 +4,40 @@ Measured 2027-01-01 against official `croc` v11.7.5 (`scripts/bench.py`,
 `scripts/e2e_web_cli.py`, 128 MiB hypervm.sh tunnel test). See README "Benchmarks"
 for the raw tables.
 
+## v0.0.8 release re-measurement (2027-01-01)
+
+**Method and conditions:** localhost in a shared 4-vCPU container; croc-bleed is the
+v0.0.8 release asset `croc-bleed-linux-x64`
+(sha256 `cd02da41dc2dffe349b0000e61c6d4a78e94bae6c02473423dea70bbcca0e654`), compared
+against official `croc` v11.7.5. The 32 MiB matrix used `scripts/bench.py` local
+(3 throughput runs / 5 latency runs per combo) with load contention from other jobs
+present during that run; the 128 MiB/VmHWM runs were taken at load ~0 and sha256-verified.
+Raw artifacts: `/tmp/opencode/bench-v008.txt` and `/tmp/opencode/measure128-3x.txt`.
+
+### 32 MiB + 4 KiB matrix
+
+| relay | clients (both ends) | 32 MiB throughput avg [runs] | 4 KiB latency avg [runs] |
+|-------|---------------------|------------------------------|--------------------------|
+| croc-bleed | croc-bleed | 325 MB/s [326 / 315 / 335] | 19 ms [20 / 18 / 17 / 17 / 20] |
+| croc-bleed | official croc | 141 MB/s [103 / 106 / 214] | 50 ms [52 / 52 / 53 / 44 / 48] |
+| official croc | croc-bleed | 289 MB/s [315 / 331 / 220] | 22 ms [23 / 23 / 21 / 22 / 20] |
+| official croc | official croc | 82 MB/s [70 / 60 / 117] | 32 ms [34 / 30 / 31 / 33] |
+
+Values vary on a shared container: official croc's 32 MiB runs swung from 60 to
+214 MB/s.
+
+### 128 MiB transfer + VmHWM (3 runs, load ~0, sha256 verified)
+
+| stack (relay / clients) | time | throughput | sender VmHWM | receiver VmHWM | relay VmHWM |
+|---|---|---|---|---|---|
+| croc-bleed / croc-bleed | 0.30 / 0.32 / 0.40 s | 318 / 425 / 401 MB/s | 15.7 / 17.9 / 15.7 MB | 16.7 / 18.5 / 14.8 MB | 9.3 / 10.1 / 10.1 MB |
+| official / official | 0.92 / 0.68 / 0.68 s | 140 / 188 / 188 MB/s | 49.4 / 47.7 / 47.7 MB | 46.9 / 49.1 / 49.1 MB | 47.2 / 47.1 / 48.9 MB |
+
+### Web server (blood-web stack, release binary)
+
+- Idle peak RSS (`VmHWM`): 88.2 MB, 66 threads.
+- `GET /app/`: HTTP 200 in ~1.4 ms.
+
 ## Issues
 
 ### P1 — Relay outbox is unbounded under peer backpressure (FIXED, verified)

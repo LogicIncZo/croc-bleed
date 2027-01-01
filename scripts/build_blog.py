@@ -21,6 +21,11 @@ POSTS_DIR = ROOT / "blog" / "posts"
 OUT_DIR = ROOT / "webdist" / "blog"
 SITE = "https://send.cashlessconsumer.in"
 REPO = "https://github.com/LogicIncZo/croc-bleed"
+RELEASES = REPO + "/releases/latest"
+CASHESSCONSUMER = "https://www.cashlessconsumer.in/"
+GITHUB_CC = "https://github.com/CashlessConsumer"
+YOUTUBE = "https://www.youtube.com/@cashlessconsumer"
+X_URL = "https://x.com/CashlessCnsmr"
 ORIGINAL = "https://getcroc.com/"
 ORIGINAL_BLOG = "https://getcroc.com/blog/"
 
@@ -263,7 +268,7 @@ def page(title: str, description: str, body: str, *, active: str = "blog", canon
   <footer class="site">
     <div class="wrap row">
       <span>croc-bleed · clean-room croc in pure Blood · <a href="{SITE}/">send.cashlessconsumer.in</a></span>
-      <span><a href="https://logicinczo.github.io/croc-bleed/">docs</a> · <a href="{REPO}">source</a> · <a href="{ORIGINAL}">Upstream croc</a> · <a href="{ORIGINAL_BLOG}">Upstream croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
+      <span><a href="https://logicinczo.github.io/croc-bleed/">docs</a> · <a href="{RELEASES}">releases</a> · <a href="{REPO}">source</a> · <a href="{CASHESSCONSUMER}">CashlessConsumer</a> · <a href="{GITHUB_CC}">GitHub</a> · <a href="{YOUTUBE}">YouTube</a> · <a href="{X_URL}">X</a> · <a href="/blog/feed.xml">rss</a></span>
     </div>
   </footer>
 </body>

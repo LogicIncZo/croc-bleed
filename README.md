@@ -210,22 +210,32 @@ symlinked into the local OpenCode skills directory on machines where it is insta
 
 ## Benchmarks
 
-`python3 scripts/bench.py --bleed ./croc-bleed --croc /path/to/croc local` (32 MiB random
-file, 3 runs per combo). Localhost, 2027-01-01, shared container (optimized build: Montgomery
-EC arithmetic, parallel/adaptive data channels, streaming I/O):
+`python3 scripts/bench.py --bleed ./croc-bleed --croc /path/to/croc local` — v0.0.8 release
+asset `croc-bleed-linux-x64` (sha256 `cd02da41dc2dffe349b0000e61c6d4a78e94bae6c02473423dea70bbcca0e654`)
+against official `croc` v11.7.5. Localhost, shared 4-vCPU container; 32 MiB random file,
+3 throughput runs / 5 latency runs per combo with some load contention from other jobs;
+the 128 MiB runs below were taken at load ~0. The build has Montgomery EC arithmetic,
+parallel/adaptive data channels and streaming I/O.
 
-| relay | clients (both ends) | 32 MiB throughput (avg) | 4 KiB transfer |
-|-------|---------------------|-------------------------|----------------|
-| croc-bleed | croc-bleed | **224–242 MB/s** | **27–28 ms** |
-| croc-bleed | official croc | 116–216 MB/s | 68–71 ms |
-| official croc | croc-bleed | **182–270 MB/s** | **29 ms** |
-| official croc | official croc | 96–156 MB/s | 35–45 ms |
+| relay | clients (both ends) | 32 MiB throughput (avg [runs]) | 4 KiB transfer (avg [runs]) |
+|-------|---------------------|--------------------------------|-----------------------------|
+| croc-bleed | croc-bleed | **325 MB/s** [326 / 315 / 335] | **19 ms** [20 / 18 / 17 / 17 / 20] |
+| croc-bleed | official croc | 141 MB/s [103 / 106 / 214] | 50 ms [52 / 52 / 53 / 44 / 48] |
+| official croc | croc-bleed | **289 MB/s** [315 / 331 / 220] | **22 ms** [23 / 23 / 21 / 22 / 20] |
+| official croc | official croc | 82 MB/s [70 / 60 / 117] | 32 ms [34 / 30 / 31 / 33] |
+
+Values vary on a shared container: the official croc 32 MiB runs swung from 60 to 214 MB/s,
+and the averages above are from one run of each matrix cell, not a controlled benchmark lab.
 
 The 4 KiB path was made faster by 4-bit wNAF scalar multiplication with a joint
 double-scalar (`wU + xG`) in `src/ec.blood`, by joining the receiver's first data room
 before the peer handshake (hidden behind the wait), and by opening the sender's data rooms
-before the handshake. On the same relay croc-bleed is ~25–35 % faster than official croc
-(27–29 ms vs 35–45 ms); through the croc-bleed relay official croc measures 68–71 ms.
+before the handshake. In this v0.0.8 measurement croc-bleed clients complete the 4 KiB
+transfer in 19–22 ms vs 32–50 ms for official croc clients; 32 MiB throughput is
+~2.3× higher than official croc clients on the croc-bleed relay (325 vs 141 MB/s) and
+~3.5× higher on the official relay (289 vs 82 MB/s), and the new blood-web-stack server
+idles at 88.2 MB peak RSS (`VmHWM`) across 66 threads, answering `GET /app/` with 200 in
+~1.4 ms.
 
 Timing note: subprocess timers using `subprocess.run(timeout=...)` or `Popen.wait(timeout=)`
 with `stdout=DEVNULL` wait via CPython's polled-wait backoff (up to 50 ms sleep) and inflate
@@ -234,12 +244,16 @@ small-transfer times by ~30 ms for both binaries; `scripts/bench.py` uses select
 
 ### 128 MiB transfer & peak RSS (`VmHWM`)
 
-Localhost 128 MiB random file, both directions byte-exact:
+Localhost 128 MiB random file, 3 runs per stack at load ~0, both directions byte-exact
+(sha256 verified):
 
 | stack (relay / clients) | time | throughput | sender RSS | receiver RSS | relay RSS |
 |---|---|---|---|---|---|
-| croc-bleed / croc-bleed (streaming) | 0.39–0.50 s | **255–331 MB/s** | **17.8 MB** | **14.6–15.7 MB** | **9.8 MB** |
-| official / official | 2.5 s | 50 MB/s | 84 MB | 62 MB | 47 MB |
+| croc-bleed / croc-bleed (streaming) | 0.30–0.40 s | **318–425 MB/s** | **15.7–17.9 MB** | **14.8–18.5 MB** | **9.3–10.1 MB** |
+| official / official | 0.68–0.92 s | 140–188 MB/s | 47.7–49.4 MB | 46.9–49.1 MB | 47.1–48.9 MB |
+
+Peak RSS is 15–18 MB for streaming croc-bleed clients vs 47–50 MB for official croc here,
+and roughly 8–9× below the earlier whole-file-buffered croc-bleed (~133 MB).
 
 Remote hypervm.sh VM relay through an SSH tunnel (~3 MB/s tunnel ceiling), 128 MiB
 byte-exact (sha256 verified): with the bounded relay outbox (2 MiB) the relay stayed

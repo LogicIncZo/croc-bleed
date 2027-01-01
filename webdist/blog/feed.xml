@@ -6,6 +6,13 @@
     <description>Field notes from a clean-room croc in pure Blood.</description>
     <language>en</language>
     <item>
+      <title>Faster, leaner transfers: the v0.0.8 performance pass</title>
+      <link>https://send.cashlessconsumer.in/blog/faster-leaner-transfer-path/</link>
+      <guid isPermaLink="true">https://send.cashlessconsumer.in/blog/faster-leaner-transfer-path/</guid>
+      <pubDate>Fri, 01 Jan 2027 00:00:00 +0000</pubDate>
+      <description>How croc-bleed v0.0.8 closed three measured performance gaps — bounded relay memory under backpressure, a faster small-transfer handshake path, and streaming file I/O — and what the release numbers show.</description>
+    </item>
+    <item>
       <title>Introducing croc-bleed: the croc protocol in Blood</title>
       <link>https://send.cashlessconsumer.in/blog/hello-croc-bleed/</link>
       <guid isPermaLink="true">https://send.cashlessconsumer.in/blog/hello-croc-bleed/</guid>
