@@ -37,8 +37,9 @@ matched, sender 49 s, **relay peak 20,004 kB (~19.5 MB)**, down from 159,152 kB.
 (`src/bigint.blood`, `src/ec.blood`) and extra round trips in
 `sender_handshake`/`receiver_handshake`. Not yet profiled.
 
-**Next step:** `blood profile` on a single small transfer; compare handshake
-milestone timings (croc `--debug` reports `peer-pake-complete`,
+**Next step:** `blood profile` on a single small transfer once `perf` or
+`libprof.so` is available (neither is installed on the test host); compare
+handshake milestone timings (croc `--debug` reports `peer-pake-complete`,
 `transport-ready`).
 
 ### P3 — Whole-file buffering in sender and receiver (OPEN, architectural)
