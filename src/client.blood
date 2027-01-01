@@ -626,9 +626,27 @@ priv fn open_data_channels(
     relay_pass: str,
     room: str,
 ) -> Vec<i32> needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
+    let raws: Vec<i32> = Vec.with_capacity(ports.len())
+    if ports.len() == 1 {
+        // Single channel: skip the task pool (pool startup alone costs more
+        // than this handshake for small transfers).
+        let chan_room = std.text.with_capacity(room.len() + 8)
+        chan_room.push(room)
+        chan_room.push("-")
+        chan_room.push_u64(0)
+        let fd = connect_tcp(host, ports[0])?
+        let parts = Relay.client_handshake(fd, relay_pass, chan_room, "") catch {
+            RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
+                std.sys.Net.close_quiet(move fd)
+                fail TransferError.Relay
+            },
+        }
+        let _ = parts
+        raws.push(std.os.into_raw(move fd))
+        return raws
+    }
     // Each data channel does its own SIEC255 PAKE; run them concurrently so
     // setting up N ports costs one handshake rather than N sequential ones.
-    let raws: Vec<i32> = Vec.with_capacity(ports.len())
     scope {
         let tasks: Vec<std.tasks.Task<i32, TransferError>> = Vec.with_capacity(ports.len())
         for i in 0..ports.len() {
@@ -899,7 +917,21 @@ pub fn send_files(
     let peer_addr = parts[1].clone()
     let session = sender_handshake(ctl, passphrase, room)?
     let key = session.key
-    let data_raws = open_data_channels(host, data_ports, relay_pass, room)?
+    // Only join as many data rooms as the payload needs (one room holds up to
+    // 32768 bytes per chunk; small files need a single channel). Receivers
+    // tolerate unused rooms left waiting.
+    let total_size: u64 = blobs.fold(0, |acc, b| acc + b.blob.len())
+    let needed_chans: u64 = if total_size == 0 {
+        1
+    } else {
+        (total_size + 32767) / 32768
+    }
+    let nchan: u64 = if needed_chans < data_ports.len() { needed_chans } else { data_ports.len() }
+    let use_ports: Vec<u16> = Vec.with_capacity(nchan)
+    for i in 0..nchan {
+        use_ports.push(data_ports[i])
+    }
+    let data_raws = open_data_channels(host, use_ports, relay_pass, room)?
     defer close_raws(data_raws)
     let ext = recv_msg_raw(ctl, .Some(key))?
     if ext.t == "error" {
@@ -1087,8 +1119,6 @@ pub fn receive_files(
     let session = receiver_handshake(ctl, passphrase, room)?
     let key = session.key
     let init_message = session.initiator_message
-    let data_raws = open_data_channels(host, data_ports, relay_pass, room)?
-    defer close_raws(data_raws)
     send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: self_addr, b: init_message })?
     let ext = recv_msg_raw(ctl, .Some(key))?
     if ext.t == "error" {
@@ -1124,6 +1154,21 @@ pub fn receive_files(
         paths.push(safe)
     }
     let compressed = !info.no_compress
+    // Receiver learns the payload size from fileinfo; open only the data rooms
+    // it needs before requesting files (small transfers need one room).
+    let total_recv: u64 = info.files_to_transfer.fold(0, |acc, fi| acc + fi.s)
+    let needed_recv: u64 = if total_recv == 0 {
+        1
+    } else {
+        (total_recv + 32767) / 32768
+    }
+    let nchan_recv: u64 = if needed_recv < data_ports.len() { needed_recv } else { data_ports.len() }
+    let use_ports_recv: Vec<u16> = Vec.with_capacity(nchan_recv)
+    for i in 0..nchan_recv {
+        use_ports_recv.push(data_ports[i])
+    }
+    let data_raws = open_data_channels(host, use_ports_recv, relay_pass, room)?
+    defer close_raws(data_raws)
     for i in 0..count {
         let fi = info.files_to_transfer[i]
         let path = paths[i]
