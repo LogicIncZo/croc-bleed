@@ -109,6 +109,27 @@ croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.b
   `python3 scripts/e2e_web_cli.py` (headless Chromium via Playwright). The SPA's accept step
   is a real user action; for headless runs the script also stubs `showDirectoryPicker` so
   the SPA uses its automatic-download fallback instead of the native folder picker.
+  CI installs Playwright + Chromium and runs this E2E after the build.
+
+## Benchmarks
+
+`python3 scripts/bench.py --bleed ./croc-bleed --croc /path/to/croc local` (32 MiB random
+file, 3 runs per combo) and `... tunnel --relay 127.0.0.2:9009` (8 MiB, relay on a
+hypervm.sh VM through an SSH tunnel). Local run, 2027-01-01, shared 1-core container:
+
+| relay | clients (both ends) | big-file throughput (avg) | 4 KiB transfer |
+|-------|---------------------|---------------------------|----------------|
+| croc-bleed | croc-bleed | ~89 MB/s | ~218 ms |
+| croc-bleed | official croc | ~113 MB/s | ~169 ms |
+| official croc | croc-bleed | ~120 MB/s | ~167 ms |
+| official croc | official croc | ~90 MB/s | ~68 ms |
+
+Throughput was noisy (~68–147 MB/s across runs) on the shared host; the stable signals are
+the 4 KiB latency (official croc clients fastest at ~68 ms) and that both relays and both
+clients land in the same ballpark. Over the hypervm.sh SSH tunnel both client pairs were
+tunnel-bound (~3.1–3.3 MB/s; ~1.6–1.9 s per small transfer, dominated by tunnel RTT).
+Full browser ↔ CLI E2E also passes with the relay on the remote VM through the tunnel
+(`scripts/e2e_web_cli.py --external-relay 127.0.0.2:9009`).
 
 ## Limitations
 

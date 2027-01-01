@@ -144,6 +144,11 @@ def main() -> int:
     ap.add_argument("--bin", default=str(ROOT / "croc-bleed"))
     ap.add_argument("--base-port", type=int, default=19509)
     ap.add_argument("--croc-bin", default=None, help="optional official croc binary for extra send cases")
+    ap.add_argument("--external-relay", default=None,
+                    help="HOST:PORT of an already-running relay (skips starting a local one; "
+                         "the relay's banner data ports must be reachable at the same host)")
+    ap.add_argument("--relay-ports", default="9009,9010,9011,9012,9013",
+                    help="control+data ports the web bridge may dial (with --external-relay)")
     args = ap.parse_args()
 
     if not Path(args.bin).exists():
@@ -156,24 +161,32 @@ def main() -> int:
         return 2
 
     base = args.base_port
-    if not free_port(base):
+    if not args.external_relay and not free_port(base):
         print(f"ports {base}-{base + 4} busy; pass --base-port")
         return 2
-    relay_port = base
     data_ports = ",".join(str(base + i) for i in range(1, 5))
     web_port = base + 5
-    relay = f"127.0.0.1:{relay_port}"
     url = f"http://localhost:{web_port}"
 
     work = Path(tempfile.mkdtemp(prefix="croc-e2e-"))
-    relay_p = subprocess.Popen(
-        [args.bin, "relay", "--bind", "127.0.0.1", "--port", str(relay_port),
-         "--data-ports", data_ports, "--pass", "pass123"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if args.external_relay:
+        host, _, port_s = args.external_relay.rpartition(":")
+        relay_host, relay_port_num = host, int(port_s)
+        relay = args.external_relay
+        allow_ports = args.relay_ports
+        relay_p = None
+    else:
+        relay_host, relay_port_num = "127.0.0.1", base
+        relay = f"127.0.0.1:{base}"
+        allow_ports = f"{base},{data_ports}"
+        relay_p = subprocess.Popen(
+            [args.bin, "relay", "--bind", "127.0.0.1", "--port", str(base),
+             "--data-ports", data_ports, "--pass", "pass123"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     web_p = subprocess.Popen(
         [args.bin, "web", "--bind", f"127.0.0.1:{web_port}", "--public", f"localhost:{web_port}",
-         "--relay-host", "127.0.0.1", "--relay-port", str(relay_port),
-         "--ports", f"{relay_port},{data_ports}", "--pass", "pass123",
+         "--relay-host", relay_host, "--relay-port", str(relay_port_num),
+         "--ports", allow_ports, "--pass", "pass123",
          "--dist", str(ROOT / "webdist")],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     results = []
@@ -234,7 +247,8 @@ def main() -> int:
             ctx.close(); browser.close()
     finally:
         for p in (web_p, relay_p):
-            p.terminate()
+            if p is not None:
+                p.terminate()
         shutil.rmtree(work, ignore_errors=True)
     print("SUMMARY:", "ALL PASS" if all(results) else "FAILURES", flush=True)
     return 0 if results and all(results) else 1

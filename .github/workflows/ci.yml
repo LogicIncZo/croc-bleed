@@ -32,6 +32,12 @@ jobs:
         run: |
           blood build --release croc_bleed.main -o croc-bleed-linux-x64
           ./croc-bleed-linux-x64 --help | head -n 3
+      - name: Install Playwright and Chromium
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+      - name: Browser <-> CLI end-to-end test
+        run: python3 scripts/e2e_web_cli.py --bin ./croc-bleed-linux-x64 --base-port 19509
       - uses: actions/upload-artifact@v4
         with:
           name: croc-bleed-linux-x64-ci
