@@ -16,7 +16,7 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 
 ## Commands
 - Inner loop `blood test`; finish gate `blood check && blood lint` (verified green on
-  2027-01-01: check ok, 0 lint findings, 58/58 tests). CI runs all three plus a `--release`
+  2027-01-01: check ok, 0 lint findings, 61/61 tests). CI runs all three plus a `--release`
   build and the browser E2E.
 - Config and setup: `src/config.blood` holds the JSON config schema/defaults/validation and
   `src/main.blood` implements `config path|show|get|set|unset|reset` and `setup --relay
@@ -65,6 +65,12 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
   `/opt/croc-bleed/webdist.0.0.4-backup`). The local production `web` on 127.0.0.1:9014 serves
   this repo's `webdist/` at runtime, so changing local `webdist/` updates only that instance.
   Never restart/kill the production processes; webdist is static files.
+- **ProtectHome trap:** the ocione systemd units (`croc-web`/`croc-relay`, `User=croc`) use
+  `ProtectHome=yes`, so `/home` is mode 000 to the service and `HOME=/home/croc` config path
+  read fails with EACCES/ENOTDIR. Implicit default config loads must stay lenient
+  (`Config.load_file_lenient` in `src/config.blood`, used via `load_config_file` in
+  `src/main.blood`) and fall back to built-in defaults; explicit `--config`/`CROC_BLEED_CONFIG`
+  stays strict. Never add a strict HOME read to startup.
 
 ## Layout and wire-exactness
 - Modules in `src/`: crypto `bigint`/`ec`/`spake2`; wire `frame`/`message`/`wordlist`/
@@ -124,5 +130,6 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
   `SHA256SUMS.txt`); `ci.yml` runs on pushes to `main` and on PRs.
 - Tag numbers are **not** chronological: `v0.1.0` is an annotated tag on an older commit
   (2026-12-31, Windows PATH fix) that is an ancestor of `main`, while `v0.0.6` (2027-01-01)
-  is HEAD and matches `package.blood` version `0.0.6`. Check
+  is HEAD and matches `package.blood` version `0.0.6`; `0.0.7` is the ProtectHome config
+  hotfix version. Check
   `git for-each-ref refs/tags` before tagging or bumping the version.

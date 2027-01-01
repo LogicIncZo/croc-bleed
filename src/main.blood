@@ -1,6 +1,6 @@
 namespace croc_bleed
 
-const USAGE: str = "croc-bleed 0.0.6
+const USAGE: str = "croc-bleed 0.0.7
 
 Usage:
   croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]
@@ -76,8 +76,28 @@ priv fn config_path_for(explicit: Option<str>) -> str needs { std.sys.Env } {
     Config.resolve_path(explicit, std.sys.Env.var_non_empty("CROC_BLEED_CONFIG"), std.sys.Env.var_non_empty("XDG_CONFIG_HOME"), std.sys.Env.var_non_empty("HOME"))
 }
 
-priv fn load_effective_path(path: str) -> Config needs { std.sys.Env, std.sys.Fs } fails { ConfigError } {
-    let file = Config.load_file(path)?
+/// True when the config path comes from `--config` or a non-empty `CROC_BLEED_CONFIG`.
+priv fn config_is_explicit(explicit: Option<str>) -> bool needs { std.sys.Env } {
+    if explicit is .Some(p) {
+        if p.len() > 0 {
+            return true
+        }
+    }
+    std.sys.Env.var_non_empty("CROC_BLEED_CONFIG") is .Some(_)
+}
+
+/// Read a config file: explicit paths report I/O errors; implicit defaults
+/// fall back to empty (so an inaccessible HOME uses built-in defaults).
+priv fn load_config_file(path: str, explicit: bool) -> ConfigFile needs { std.sys.Fs } fails { ConfigError } {
+    if explicit {
+        Config.load_file(path)?
+    } else {
+        Config.load_file_lenient(path)?
+    }
+}
+
+priv fn load_effective_path(path: str, explicit: bool) -> Config needs { std.sys.Env, std.sys.Fs } fails { ConfigError } {
+    let file = load_config_file(path, explicit)?
     let cfg = Config.from_file(file)
     cfg.apply_env(std.sys.Env.var_non_empty("CROC_BLEED_RELAY"), std.sys.Env.var_non_empty("CROC_BLEED_PASS"))?
     cfg
@@ -129,8 +149,9 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     }
     if cmd == "relay" || cmd == "web" || cmd == "send" || cmd == "receive" || cmd == "recv" {
         let explicit = extract_config_path(args)
+        let is_explicit = config_is_explicit(explicit)
         let path = config_path_for(explicit)
-        let cfg_res: Result<Config, ConfigError> = try load_effective_path(path)
+        let cfg_res: Result<Config, ConfigError> = try load_effective_path(path, is_explicit)
         let cfg = match cfg_res {
             .Ok(c) => c,
             .Err(err) => {
@@ -647,6 +668,7 @@ priv fn run_config_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, st
     }
     let sub = args[1]
     let (explicit, rest) = parse_config_sub_args(args, 2)?
+    let is_explicit = config_is_explicit(explicit)
     let path = config_path_for(explicit)
     if sub == "path" {
         if rest.len() != 0 {
@@ -657,7 +679,7 @@ priv fn run_config_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, st
         if rest.len() != 0 {
             fail ConfigError.Usage { detail: "config show takes no arguments" }
         }
-        let cfg = load_effective_path(path)?
+        let cfg = load_effective_path(path, is_explicit)?
         print_line(Config.show_json(cfg))?
     } else if sub == "get" {
         if rest.len() != 1 {
@@ -667,7 +689,7 @@ priv fn run_config_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, st
         if !Config.is_key(key) {
             fail ConfigError.UnknownKey { key: key }
         }
-        let cfg = load_effective_path(path)?
+        let cfg = load_effective_path(path, is_explicit)?
         let .Some(value) = Config.value(cfg, key) else {
             fail ConfigError.UnknownKey { key: key.clone() }
         }
@@ -681,7 +703,7 @@ priv fn run_config_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, st
         if !Config.is_key(key) {
             fail ConfigError.UnknownKey { key: key }
         }
-        let file = Config.load_file(path)?
+        let file = load_config_file(path, is_explicit)?
         file.set(key, value)?
         Config.save_file(path, file)?
         let merged = Config.from_file(file)
@@ -702,10 +724,15 @@ priv fn run_config_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, st
             fail ConfigError.UnknownKey { key: key }
         }
         let exists = std.sys.Fs.exists(path) catch {
-            std.sys.IoError { .. } => fail ConfigError.Io { detail: "cannot access $path" },
+            std.sys.IoError { .. } => {
+                if is_explicit {
+                    fail ConfigError.Io { detail: "cannot access $path" }
+                }
+                false
+            },
         }
         if exists {
-            let file = Config.load_file(path)?
+            let file = load_config_file(path, is_explicit)?
             file.unset(key)?
             Config.save_file(path, file)?
         }
@@ -854,8 +881,9 @@ priv fn run_setup_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std
     if tunnel == "opentunnel" && profile.trim().len() == 0 {
         fail ConfigError.InvalidValue { key: "profile", value: profile, reason: "must not be empty" }
     }
+    let is_explicit = config_is_explicit(explicit)
     let path = config_path_for(explicit)
-    let existing = Config.load_file(path)?
+    let existing = load_config_file(path, is_explicit)?
     let existing_cfg = Config.from_file(existing)
     existing_cfg.apply_env(std.sys.Env.var_non_empty("CROC_BLEED_RELAY"), std.sys.Env.var_non_empty("CROC_BLEED_PASS"))?
     let pass = existing_cfg.pass.clone()

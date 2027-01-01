@@ -262,6 +262,66 @@ test "config show json is valid and complete" {
     let .Some(_) = d.web_relays else { assert false }
 }
 
+test "config lenient loader falls back on unreadable path" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-cfg-unreadable")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let blocker = t.join("blocker")?
+        std.sys.Fs.write_atomic(blocker, []) catch { std.sys.IoError { .. } => assert false }
+        let path = t.join("blocker/.config/croc-bleed/config.json")?
+        // Implicit default load silently uses built-in defaults.
+        let lenient = Config.load_file_lenient(path)?
+        assert lenient.relay is .None
+        assert lenient.pass is .None
+        // Explicit load still reports the I/O failure.
+        let strict: Result<ConfigFile, ConfigError> = try Config.load_file(path)
+        assert strict.is_err()
+        match strict {
+            .Err(.Io { .. }) => (),
+            _ => assert false,
+        }
+    }
+}
+
+test "config lenient loader rejects malformed and invalid json" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-cfg-badjson")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let bad_json = t.join("bad.json")?
+        std.sys.Fs.write_atomic(bad_json, std.bytes.of_str("{\"port\":")) catch { std.sys.IoError { .. } => assert false }
+        let bad_result: Result<ConfigFile, ConfigError> = try Config.load_file_lenient(bad_json)
+        assert bad_result.is_err()
+        match bad_result {
+            .Err(.BadJson { .. }) => (),
+            _ => assert false,
+        }
+        let bad_value = t.join("bad-value.json")?
+        std.sys.Fs.write_atomic(bad_value, std.bytes.of_str("{\"port\":0}")) catch { std.sys.IoError { .. } => assert false }
+        let value_result: Result<ConfigFile, ConfigError> = try Config.load_file_lenient(bad_value)
+        assert value_result.is_err()
+        match value_result {
+            .Err(.InvalidValue { key, .. }) => assert key == "port",
+            _ => assert false,
+        }
+    }
+}
+
+test "config lenient loader reads valid file and treats missing as empty" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-cfg-lenient")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let missing_path = t.join("nested/croc-bleed/config.json")?
+        let missing = Config.load_file_lenient(missing_path)?
+        assert missing.relay is .None
+        let path = t.join("cfg.json")?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("{\"port\":20609}")) catch { std.sys.IoError { .. } => assert false }
+        let loaded = Config.load_file_lenient(path)?
+        let c = Config.from_file(loaded)
+        assert c.port == 20609
+        assert c.relay == DEFAULT_RELAY
+    }
+}
+
 test "config file save load reset in temp dir" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("croc-bleed-cfg")?

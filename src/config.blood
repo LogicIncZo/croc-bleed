@@ -456,6 +456,17 @@ pub fn Config.load_file(path: str) -> ConfigFile needs { std.sys.Fs } fails { Co
     Config.parse_text(text)?
 }
 
+/// Load and validate an implicit (default) config file; any I/O failure
+/// (missing, unreadable parent, permission denied) yields an empty config.
+/// Malformed JSON or invalid values still fail.
+pub fn Config.load_file_lenient(path: str) -> ConfigFile needs { std.sys.Fs } fails { ConfigError } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return ConfigFile.empty(),
+        std.Malformed { .. } => fail ConfigError.BadJson { detail: "config file is not valid UTF-8: $path" },
+    }
+    Config.parse_text(text)?
+}
+
 /// Serialize the explicitly set keys of a ConfigFile to pretty JSON.
 pub fn Config.render_file(file: ConfigFile) -> str {
     std.json.encode_pretty(file)

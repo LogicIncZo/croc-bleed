@@ -148,6 +148,9 @@ Config file resolution (first match):
 4. `$HOME/.config/croc-bleed/config.json`
 
 A missing file means built-in defaults; the file stores only explicitly set keys as JSON.
+If the implicit default config path cannot be read (e.g. an inaccessible HOME under a hardened
+systemd unit), croc-bleed falls back to defaults; an explicit `--config`/`CROC_BLEED_CONFIG`
+that is unreadable is an error.
 Config file keys, defaults, and accepted forms:
 
 | key | default | notes |

@@ -105,7 +105,10 @@ croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.b
 All subcommands read a JSON config file. Precedence: **CLI flag > env (`CROC_BLEED_RELAY`,
 `CROC_BLEED_PASS` for those two keys only) > config file > built-in defaults**. Config path
 resolution: `--config PATH` > `CROC_BLEED_CONFIG` > `$XDG_CONFIG_HOME/croc-bleed/config.json` >
-`$HOME/.config/croc-bleed/config.json`; a missing file means default settings.
+`$HOME/.config/croc-bleed/config.json`; a missing file means default settings. If the implicit
+default config path cannot be read (e.g. an inaccessible HOME under a hardened systemd unit),
+croc-bleed falls back to defaults; an explicit `--config`/`CROC_BLEED_CONFIG` that is unreadable
+is an error.
 
 | key | default | notes |
 |---|---|---|
@@ -171,7 +174,7 @@ symlinked into the local OpenCode skills directory on machines where it is insta
 
 ## Verified
 
-- `blood check`, `blood test` (58 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
+- `blood check`, `blood test` (61 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
   SIEC255 and P-384), `blood lint` (0 findings), `blood build`.
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
   small text, and empty file) in all three directions: official → Blood, Blood → official,
