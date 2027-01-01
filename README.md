@@ -103,8 +103,12 @@ croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.b
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
   small text, and empty file) in all three directions: official → Blood, Blood → official,
   Blood → Blood, using a Blood-hosted relay.
-- Web client: official v11.7.5 SPA served by `croc-bleed web`, receiving a 200 KB random file
-  from a Blood CLI sender through Blood relay + `/ws` bridge in headless Chromium.
+- Web client: browser ↔ CLI interoperates in **both directions** through the Blood relay +
+  `/ws` bridge, byte-exact (200 KB random): CLI → browser (review card → accept → download)
+  and browser → CLI, plus official `croc` (`--transport relay`) → browser. Reproduce with
+  `python3 scripts/e2e_web_cli.py` (headless Chromium via Playwright). The SPA's accept step
+  is a real user action; for headless runs the script also stubs `showDirectoryPicker` so
+  the SPA uses its automatic-download fallback instead of the native folder picker.
 
 ## Limitations
 

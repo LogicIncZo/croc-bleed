@@ -23,13 +23,16 @@ subcommands `relay` / `send` / `receive` / `web`.
   (`/home/workspace/Services/croc-bleed/bin/croc-bleed`, its own `--pass`, not `pass123`).
   Run test instances on other ports (e.g. relay 9509 + data 9510–9513, web 9514) or launches
   die at bind with `TransferError.Io`.
-- Known issue (updated 2027-01-01): browser↔CLI file transfers stall after the PAKE/handshake
-  phase — the sender blocks reading the SPA's post-confirm messages. Fixed along the way:
-  frame-coherent WS forwarding, relay-keepalive pings are now stripped on the relay→browser
-  path (the SPA cannot decode them), and the relay no longer leaks rooms when a waiting peer
-  disconnects (ST_WAIT EOF detection in relay.blood — that edit is mixed with the parallel
-  task's uncommitted relay.blood work). GO senders: always test with `--transport relay`
-  (their local-relay direct offers are unreachable through the bridge allowlist).
+- Browser↔CLI interoperability works in both directions (verified 2027-01-01):
+  `python3 scripts/e2e_web_cli.py --bin <built binary> [--base-port 19509] [--croc-bin /path/to/croc]`
+  runs headless-Chromium E2E on fresh ports with random codes. Things that made it work:
+  frame-coherent WS forwarding, relay pings stripped on the relay→browser path (the SPA
+  cannot decode them), and relay ST_WAIT EOF detection (room cleanup — that edit sits in
+  relay.blood alongside the parallel task's uncommitted work). Browser flow notes: the SPA
+  waits for a human accept ("Review the incoming files" → "Download files"); in headless
+  runs stub `showDirectoryPicker` to undefined so it uses its auto-download fallback;
+  browser-send shows the code only after clicking "Send file"; GO senders need
+  `--transport relay` (their local-relay offers bypass the bridge allowlist).
 
 ## Layout
 - Sources live in `src/` (`src:` in `package.blood`; manifest stays at the root). Modules:
