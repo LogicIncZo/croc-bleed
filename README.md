@@ -131,6 +131,22 @@ tunnel-bound (~3.1–3.3 MB/s; ~1.6–1.9 s per small transfer, dominated by tun
 Full browser ↔ CLI E2E also passes with the relay on the remote VM through the tunnel
 (`scripts/e2e_web_cli.py --external-relay 127.0.0.2:9009`).
 
+### 128 MiB transfer & peak RSS (`VmHWM`)
+
+Localhost 128 MiB random file, 3.2× throughput advantage for croc-bleed:
+
+| stack (relay / clients) | time | throughput | sender RSS | receiver RSS | relay RSS |
+|---|---|---|---|---|---|
+| croc-bleed / croc-bleed | 0.8 s | 162 MB/s | 133 MB | 133 MB | 5 MB |
+| official / official | 2.5 s | 50 MB/s | 84 MB | 62 MB | 47 MB |
+
+Remote hypervm.sh VM relay through an SSH tunnel (~3 MB/s tunnel ceiling), 128 MiB
+byte-exact (sha256 verified): croc-bleed sender 134 MB, croc-bleed receiver 133 MB,
+**croc-bleed relay 155 MB** (outbox accumulates the whole file under slow-peer
+backpressure — a known scaling issue), official croc relay 20–25 MB. Official croc
+clients over the tunneled relay hit a 5 s `local discovery failed: i/o timeout`
+on their LAN-discovery probe; they work fine against a directly reachable relay.
+
 ## Limitations
 
 - Implements the legacy SPAKE2 v2 / non-bundle subset. **No post-quantum (`pqpake` / ML-KEM)
