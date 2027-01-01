@@ -34,7 +34,9 @@ priv fn flag_eq(arg: str, prefix: str) -> Option<str> {
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock } {
     let args = std.os.args()
-    let res: Result<(), TransferError> = try dispatch(args)
+    let res: Result<(), TransferError> = provide { std.tasks.PoolTasks } {
+        try dispatch(args)
+    }
     match res {
         .Ok(_) => 0,
         .Err(err) => match err {
@@ -50,7 +52,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     }
 }
 
-priv fn dispatch(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock } fails { TransferError } {
+priv fn dispatch(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { TransferError } {
     if args.len() == 0 {
         fail TransferError.Usage
     }
@@ -70,7 +72,7 @@ priv fn dispatch(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.s
     }
 }
 
-priv fn run_relay(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { TransferError } {
+priv fn run_relay(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
     let bind = "127.0.0.1"
     let control_port: u16 = 9009
     let relay_pass = DEFAULT_PASS
@@ -353,7 +355,7 @@ priv fn run_web(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sy
     }
 }
 
-priv fn run_send(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
+priv fn run_send(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
     let relay = DEFAULT_RELAY
     let relay_pass = DEFAULT_PASS
     let code_opt: Option<str> = .None
@@ -414,7 +416,7 @@ priv fn run_send(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.s
     send_files(relay, relay_pass, code, files)?
 }
 
-priv fn run_receive(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll } fails { TransferError } {
+priv fn run_receive(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.tasks.Tasks } fails { TransferError } {
     let relay = DEFAULT_RELAY
     let relay_pass = DEFAULT_PASS
     let code_opt: Option<str> = .None

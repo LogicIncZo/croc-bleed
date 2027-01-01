@@ -116,91 +116,93 @@ priv fn jac_inf() -> Jac {
     Jac { x: Big.zero(), y: Big.zero(), z: Big.zero() }
 }
 
-priv fn jac_from_affine(p: Point) -> Jac {
+priv fn jac_from_affine(mt: Mont, p: Point) -> Jac {
     if p.inf {
         return jac_inf()
     }
-    Jac { x: p.x.clone(), y: p.y.clone(), z: Big.from_u64(1) }
+    Jac { x: Mont.to(mt, p.x), y: Mont.to(mt, p.y), z: mt.one.clone() }
 }
 
-priv fn jac_double(c: Curve, j: Jac) -> Jac {
+priv fn jac_double(mt: Mont, a: Big, j: Jac) -> Jac {
+    let p = mt.m
     if Big.is_zero(j.z) || Big.is_zero(j.y) {
         return jac_inf()
     }
-    let p = c.p
-    let z2 = Big.mod_mul(j.z, j.z, p)
-    let xx = Big.mod_mul(j.x, j.x, p)
-    let yy = Big.mod_mul(j.y, j.y, p)
-    let yyyy = Big.mod_mul(yy, yy, p)
-    let xyy = Big.mod_mul(j.x, yy, p)
+    let z2 = Mont.mul(mt, j.z, j.z)
+    let xx = Mont.mul(mt, j.x, j.x)
+    let yy = Mont.mul(mt, j.y, j.y)
+    let yyyy = Mont.mul(mt, yy, yy)
+    let xyy = Mont.mul(mt, j.x, yy)
     let s = Big.mod_add(xyy, xyy, p)
     s = Big.mod_add(s, s, p)
     let xxx = Big.mod_add(xx, xx, p)
     xxx = Big.mod_add(xxx, xx, p)
-    let z4 = Big.mod_mul(z2, z2, p)
-    let az4 = Big.mod_mul(c.a, z4, p)
+    let z4 = Mont.mul(mt, z2, z2)
+    let az4 = Mont.mul(mt, a, z4)
     let m = Big.mod_add(xxx, az4, p)
-    let m2 = Big.mod_mul(m, m, p)
+    let m2 = Mont.mul(mt, m, m)
     let two_s = Big.mod_add(s, s, p)
     let x3 = Big.mod_sub(m2, two_s, p)
-    let mx = Big.mod_mul(m, Big.mod_sub(s, x3, p), p)
+    let mx = Mont.mul(mt, m, Big.mod_sub(s, x3, p))
     let y8 = Big.mod_add(yyyy, yyyy, p)
     y8 = Big.mod_add(y8, y8, p)
     y8 = Big.mod_add(y8, y8, p)
     let y3 = Big.mod_sub(mx, y8, p)
-    let yz = Big.mod_mul(j.y, j.z, p)
+    let yz = Mont.mul(mt, j.y, j.z)
     let z3 = Big.mod_add(yz, yz, p)
     Jac { x: x3, y: y3, z: z3 }
 }
 
-priv fn jac_add_affine(c: Curve, j: Jac, q: Point) -> Jac {
+priv fn jac_add_affine(mt: Mont, a: Big, j: Jac, q: Point) -> Jac {
     if q.inf {
         return j.clone()
     }
     if Big.is_zero(j.z) {
-        return jac_from_affine(q)
+        // q is already Montgomery-encoded by the caller.
+        return Jac { x: q.x.clone(), y: q.y.clone(), z: mt.one.clone() }
     }
-    let p = c.p
-    let z2 = Big.mod_mul(j.z, j.z, p)
-    let u2 = Big.mod_mul(q.x, z2, p)
-    let z3 = Big.mod_mul(j.z, z2, p)
-    let s2 = Big.mod_mul(q.y, z3, p)
+    let p = mt.m
+    let z2 = Mont.mul(mt, j.z, j.z)
+    let u2 = Mont.mul(mt, q.x, z2)
+    let z3 = Mont.mul(mt, j.z, z2)
+    let s2 = Mont.mul(mt, q.y, z3)
     let h = Big.mod_sub(u2, j.x, p)
     let rbase = Big.mod_sub(s2, j.y, p)
     let r = Big.mod_add(rbase, rbase, p)
     if Big.is_zero(h) {
         if Big.is_zero(rbase) {
-            return jac_double(c, j)
+            return jac_double(mt, a, j)
         }
         return jac_inf()
     }
-    let hh = Big.mod_mul(h, h, p)
+    let hh = Mont.mul(mt, h, h)
     let i = Big.mod_add(hh, hh, p)
     i = Big.mod_add(i, i, p)
-    let jj = Big.mod_mul(h, i, p)
-    let v = Big.mod_mul(j.x, i, p)
-    let r2 = Big.mod_mul(r, r, p)
+    let jj = Mont.mul(mt, h, i)
+    let v = Mont.mul(mt, j.x, i)
+    let r2 = Mont.mul(mt, r, r)
     let two_v = Big.mod_add(v, v, p)
     let x3 = Big.mod_sub(Big.mod_sub(r2, jj, p), two_v, p)
-    let rvx = Big.mod_mul(r, Big.mod_sub(v, x3, p), p)
-    let yj = Big.mod_mul(j.y, jj, p)
+    let rvx = Mont.mul(mt, r, Big.mod_sub(v, x3, p))
+    let yj = Mont.mul(mt, j.y, jj)
     let two_yj = Big.mod_add(yj, yj, p)
     let y3 = Big.mod_sub(rvx, two_yj, p)
     let z1h = Big.mod_add(j.z, h, p)
-    let z3sq = Big.mod_mul(z1h, z1h, p)
+    let z3sq = Mont.mul(mt, z1h, z1h)
     let z3 = Big.mod_sub(Big.mod_sub(z3sq, z2, p), hh, p)
     Jac { x: x3, y: y3, z: z3 }
 }
 
-priv fn jac_to_affine(c: Curve, j: Jac) -> Point {
+priv fn jac_to_affine(mt: Mont, j: Jac) -> Point {
     if Big.is_zero(j.z) {
         return point_at_infinity()
     }
-    let zinv = Big.mod_inv(j.z, c.p)
-    let zinv2 = Big.mod_mul(zinv, zinv, c.p)
-    let zinv3 = Big.mod_mul(zinv2, zinv, c.p)
-    let x = Big.mod_mul(j.x, zinv2, c.p)
-    let y = Big.mod_mul(j.y, zinv3, c.p)
+    let z = Mont.from(mt, j.z)
+    let zinv = Mont.to(mt, Big.mod_inv(z, mt.m))
+    let zinv2 = Mont.mul(mt, zinv, zinv)
+    let zinv3 = Mont.mul(mt, zinv2, zinv)
+    let x = Mont.from(mt, Mont.mul(mt, j.x, zinv2))
+    let y = Mont.from(mt, Mont.mul(mt, j.y, zinv3))
     Point { x: x, y: y, inf: false }
 }
 
@@ -208,6 +210,9 @@ pub fn Point.scalar(c: Curve, p: Point, k: Big) -> Point {
     if p.inf || Big.is_zero(k) {
         return point_at_infinity()
     }
+    let mt = Mont.new(c.p)
+    let a = Mont.to(mt, c.a)
+    let pm = Point { x: Mont.to(mt, p.x), y: Mont.to(mt, p.y), inf: false }
     let nl = k.limbs.len()
     let top = k.limbs[nl - 1]
     let bitlen = (nl - 1) * 64 + (64 - std.u64.leading_zeros(top))
@@ -215,14 +220,14 @@ pub fn Point.scalar(c: Curve, p: Point, k: Big) -> Point {
     let idx = bitlen
     while idx > 0 {
         idx -= 1
-        res = jac_double(c, res)
+        res = jac_double(mt, a, res)
         let limb = k.limbs[idx / 64]
         let bit = (limb >> (idx % 64)) & 1
         if bit != 0 {
-            res = jac_add_affine(c, res, p)
+            res = jac_add_affine(mt, a, res, pm)
         }
     }
-    jac_to_affine(c, res)
+    jac_to_affine(mt, res)
 }
 
 pub fn Point.on_curve(c: Curve, p: Point) -> bool {

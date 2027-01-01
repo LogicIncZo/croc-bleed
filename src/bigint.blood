@@ -481,3 +481,122 @@ pub fn Big.to_dec(b: Big) -> str {
     }
     out
 }
+
+/// Montgomery context for a fixed odd modulus m (n 64-bit limbs).
+pub struct Mont {
+    pub m: Big,
+    pub n: u64,
+    pub m0inv: u64,
+    pub r2: Big,
+    pub one: Big,
+}
+
+pub fn Mont.new(m: Big) -> Mont {
+    let n: u64 = m.limbs.len()
+    let inv: u64 = 1
+    for i in 0..6 {
+        let x = std.u64.wrapping_mul(m.limbs[0], inv)
+        inv = std.u64.wrapping_mul(inv, std.u64.wrapping_sub(2, x))
+    }
+    let m0inv: u64 = std.u64.wrapping_neg(inv)
+    // R = 2^(64*n) mod m, then r2 = R^2 mod m
+    let r: Big = Big.from_u64(1)
+    for i in 0..(64 * n) {
+        r = Big.add(r, r)
+        if Big.cmp(r, m) is .Greater | .Equal {
+            r = Big.sub(r, m)
+        }
+    }
+    let r2: Big = r.clone()
+    for i in 0..(64 * n) {
+        r2 = Big.add(r2, r2)
+        if Big.cmp(r2, m) is .Greater | .Equal {
+            r2 = Big.sub(r2, m)
+        }
+    }
+    Mont { m: m.clone(), n: n, m0inv: m0inv, r2: r2, one: r }
+}
+
+/// Convert x into the Montgomery domain (x * R mod m).
+pub fn Mont.to(mt: Mont, x: Big) -> Big {
+    Mont.mul(mt, x, mt.r2)
+}
+
+/// Convert x out of the Montgomery domain (x * R^-1 mod m).
+pub fn Mont.from(mt: Mont, x: Big) -> Big {
+    Mont.mul(mt, x, Big.from_u64(1))
+}
+
+/// CIOS Montgomery multiplication: a*b*R^-1 mod m for a,b < m.
+pub fn Mont.mul(mt: Mont, a: Big, b: Big) -> Big {
+    let n: u64 = mt.n
+    let m: Big = mt.m
+    let ra: Vec<u64> = Vec.filled<u64>(n, 0)
+    for j in 0..a.limbs.len() {
+        ra.items.set(j, a.limbs[j])
+    }
+    let rb: Vec<u64> = Vec.filled<u64>(n, 0)
+    for j in 0..b.limbs.len() {
+        rb.items.set(j, b.limbs[j])
+    }
+    let t: Vec<u64> = Vec.filled<u64>(n + 3, 0)
+    for i in 0..n {
+        let bi: u64 = rb[i]
+        let carry: u64 = 0
+        let carry_hi: u64 = 0
+        for j in 0..n {
+            let aj: u64 = ra[j]
+            let pl: u64 = aj.wrapping_mul(bi)
+            let ph: u64 = aj.mul_hi(bi)
+            let (s1, c1) = std.u64.add_carry(t[j], pl, 0)
+            let (s2, c2) = std.u64.add_carry(s1, carry, 0)
+            t.items.set(j, s2)
+            let (s3, c3) = std.u64.add_carry(ph, carry_hi, 0)
+            let (s4, c4) = std.u64.add_carry(s3, c1, 0)
+            let (s5, c5) = std.u64.add_carry(s4, c2, 0)
+            carry = s5
+            carry_hi = c3 + c4 + c5
+        }
+        let (u1, c1) = std.u64.add_carry(t[n], carry, 0)
+        t.items.set(n, u1)
+        let (u2, c2) = std.u64.add_carry(t[n + 1], carry_hi, c1)
+        t.items.set(n + 1, u2)
+        if c2 != 0 {
+            t.items.set(n + 2, t[n + 2].wrapping_add(c2))
+        }
+
+        let u: u64 = t[0].wrapping_mul(mt.m0inv)
+        carry = 0
+        carry_hi = 0
+        for j in 0..n {
+            let mj: u64 = m.limbs[j]
+            let pl: u64 = mj.wrapping_mul(u)
+            let ph: u64 = mj.mul_hi(u)
+            let (s1, c1) = std.u64.add_carry(t[j], pl, 0)
+            let (s2, c2) = std.u64.add_carry(s1, carry, 0)
+            t.items.set(j, s2)
+            let (s3, c3) = std.u64.add_carry(ph, carry_hi, 0)
+            let (s4, c4) = std.u64.add_carry(s3, c1, 0)
+            let (s5, c5) = std.u64.add_carry(s4, c2, 0)
+            carry = s5
+            carry_hi = c3 + c4 + c5
+        }
+        let (u1, c1) = std.u64.add_carry(t[n], carry, 0)
+        t.items.set(n, u1)
+        let (u2, c2) = std.u64.add_carry(t[n + 1], carry_hi, c1)
+        t.items.set(n + 1, u2)
+        if c2 != 0 {
+            t.items.set(n + 2, t[n + 2].wrapping_add(c2))
+        }
+        for j in 0..(n + 2) {
+            t.items.set(j, t[j + 1])
+        }
+        t.items.set(n + 2, 0)
+    }
+    let out: Big = Big { limbs: normalize(t) }
+    if Big.cmp(out, m) is .Greater | .Equal {
+        Big.sub(out, m)
+    } else {
+        out
+    }
+}

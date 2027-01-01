@@ -380,7 +380,7 @@ priv fn handle_payload(
     fd: i32,
     mut c: Conn,
     payload: Vec<u8>,
-) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     if c.stage == 0 {
         if payload.len() == 4 && payload[0] == 112u8 && payload[1] == 105u8 && payload[2] == 110u8 && payload[3] == 103u8 {
             queue_frame(mut c, b"pong")
@@ -393,11 +393,27 @@ priv fn handle_payload(
                 return
             },
         }
-        let st = PakeState.init("siec", [1, 2, 3], 1, [], [], false, .None)
-        let st2 = st.update(peer_json)
-        let reply: str = st2.public_bytes()
+        // SIEC255 scalar multiplication is CPU-heavy; run it on the task pool
+        // so parallel client dials (control + data rooms) don't serialize here.
+        let pake_res: Result<(str, Vec<u8>, PakeState), PakeError> = scope {
+            let t = fork {
+                let res: Result<(str, Vec<u8>, PakeState), PakeError> = try {
+                    let st = PakeState.init("siec", [1, 2, 3], 1, [], [], false, .None)
+                    let st2 = st.update(peer_json) catch {
+                        PakeError.Malformed | PakeError.Role | PakeError.OffCurve => fail PakeError.Malformed
+                    }
+                    (st2.public_bytes(), st2.session_key(), st2)
+                }
+                res
+            }
+            t.join_ok()
+        }
+        let .Ok((reply, strong, st2)) = pake_res else {
+            fail_conn(mut c)
+            return
+        }
         queue_frame(mut c, reply)
-        c.strong = st2.session_key()
+        c.strong = strong
         c.pake = .Some(st2)
         c.stage = 1
         return
@@ -522,7 +538,7 @@ priv fn process_frames(
     mut poll: std.sys.Poller,
     fd: i32,
     mut c: Conn,
-) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     loop {
         if c.state != ST_HS {
             break
@@ -546,7 +562,7 @@ priv fn on_event(
     readable: bool,
     writable: bool,
     dead: bool,
-) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     if !s.conns.contains(fd) {
         return
     }
@@ -760,7 +776,7 @@ pub fn Relay.serve(
     control_port: u16,
     data_ports: Vec<u16>,
     password: str,
-) -> () needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     let mut_banner: str = std.text.with_capacity(64)
     for i in 0..data_ports.len() {
         if i > 0 {
@@ -854,7 +870,9 @@ pub fn Relay.client_handshake(
     let bjson: str = std.text.from_utf8_slice(bbytes) catch {
         std.Malformed { .. } => fail RelayError.Protocol,
     }
-    let a2 = a.update(bjson)
+    let a2 = a.update(bjson) catch {
+        PakeError.Malformed | PakeError.Role | PakeError.OffCurve => fail RelayError.Protocol,
+    }
     let strong = a2.session_key()
     let salt: Vec<u8> = std.sys.Random.bytes(8) catch {
         std.os.Errno { .. } => fail RelayError.Crypto,

@@ -1,0 +1,57 @@
+namespace croc_bleed
+
+test "montgomery multiplication matches Big.mod_mul for p384" {
+    let .Some(c) = Curve.by_name("p384") else { assert false }
+    let mt = Mont.new(c.p)
+    let a = Big.from_dec("123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789")
+    let b = Big.from_dec("987654321098765432109876543210987654321098765432109876543210987654321098765432109876543210987654321")
+    let got = Mont.from(mt, Mont.mul(mt, Mont.to(mt, a), Mont.to(mt, b)))
+    assert Big.cmp(got, Big.mod_mul(a, b, c.p)) is .Equal
+}
+
+test "montgomery multiplication matches Big.mod_mul for siec" {
+    let .Some(c) = Curve.by_name("siec") else { assert false }
+    let mt = Mont.new(c.p)
+    let a = Big.from_dec("98765432109876543210987654321098765432109876543210987654321")
+    let b = Big.from_dec("12345678901234567890123456789012345678901234567890123456789")
+    let got = Mont.from(mt, Mont.mul(mt, Mont.to(mt, a), Mont.to(mt, b)))
+    assert Big.cmp(got, Big.mod_mul(a, b, c.p)) is .Equal
+}
+
+test "montgomery scalar matches affine repeated add (siec)" {
+    let .Some(c) = Curve.by_name("siec") else { assert false }
+    let g = Point { x: c.gx.clone(), y: c.gy.clone(), inf: false }
+    let expected = Point.add(c, Point.add(c, Point.add(c, Point.add(c, g, g), g), g), g)
+    let got = Point.scalar(c, g, Big.from_u64(5))
+    assert Big.cmp(got.x, expected.x) is .Equal
+    assert Big.cmp(got.y, expected.y) is .Equal
+}
+
+test "montgomery scalar 2G (siec)" {
+    let .Some(c) = Curve.by_name("siec") else { assert false }
+    let g = Point { x: c.gx.clone(), y: c.gy.clone(), inf: false }
+    let expected = Point.add(c, g, g)
+    let got = Point.scalar(c, g, Big.from_u64(2))
+    assert Big.to_dec(got.x) == Big.to_dec(expected.x)
+    assert Big.to_dec(got.y) == Big.to_dec(expected.y)
+}
+
+test "montgomery scalar 3G (siec)" {
+    let .Some(c) = Curve.by_name("siec") else { assert false }
+    let g = Point { x: c.gx.clone(), y: c.gy.clone(), inf: false }
+    let expected = Point.add(c, Point.add(c, g, g), g)
+    let got = Point.scalar(c, g, Big.from_u64(3))
+    assert Big.to_dec(got.x) == Big.to_dec(expected.x)
+    assert Big.to_dec(got.y) == Big.to_dec(expected.y)
+}
+
+test "montgomery mul near p (siec)" {
+    let .Some(c) = Curve.by_name("siec") else { assert false }
+    let mt = Mont.new(c.p)
+    let a = Big.sub(c.p, Big.from_u64(1))
+    let b = Big.sub(c.p, Big.from_u64(2))
+    let got = Mont.from(mt, Mont.mul(mt, Mont.to(mt, a), Mont.to(mt, b)))
+    let want = Big.mod_mul(a, b, c.p)
+    assert Big.to_dec(got) == Big.to_dec(want)
+}
+

@@ -625,24 +625,40 @@ priv fn open_data_channels(
     ports: Vec<u16>,
     relay_pass: str,
     room: str,
-) -> Vec<i32> needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
+) -> Vec<i32> needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
+    // Each data channel does its own SIEC255 PAKE; run them concurrently so
+    // setting up N ports costs one handshake rather than N sequential ones.
     let raws: Vec<i32> = Vec.with_capacity(ports.len())
-    for i in 0..ports.len() {
-        let port = ports[i]
-        let chan_room = std.text.with_capacity(room.len() + 8)
-        chan_room.push(room)
-        chan_room.push("-")
-        chan_room.push_u64(i)
-        let fd = connect_tcp(host, port)?
-        let parts = Relay.client_handshake(fd, relay_pass, chan_room, "") catch {
-            RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
-                std.sys.Net.close_quiet(move fd)
-                close_raws(raws)
-                fail TransferError.Relay
-            },
+    scope {
+        let tasks: Vec<std.tasks.Task<i32, TransferError>> = Vec.with_capacity(ports.len())
+        for i in 0..ports.len() {
+            let port = ports[i]
+            let t = fork {
+                let chan_room = std.text.with_capacity(room.len() + 8)
+                chan_room.push(room)
+                chan_room.push("-")
+                chan_room.push_u64(i)
+                let fd = connect_tcp(host, port)?
+                let parts = Relay.client_handshake(fd, relay_pass, chan_room, "") catch {
+                    RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
+                        std.sys.Net.close_quiet(move fd)
+                        fail TransferError.Relay
+                    },
+                }
+                let _ = parts
+                std.os.into_raw(move fd)
+            }
+            tasks.push(move t)
         }
-        let _ = parts
-        raws.push(std.os.into_raw(move fd))
+        Vec.drain_with(move tasks) { move t =>
+            match t.join() {
+                .Ok(raw) => raws.push(raw),
+                .Err(_) => {},
+            }
+        }
+    }
+    if raws.len() != ports.len() {
+        fail TransferError.Relay
     }
     raws
 }
@@ -669,7 +685,9 @@ pub fn receiver_handshake(
         fail TransferError.Protocol
     }
     let b_json = utf8_bytes(resp.b)?
-    let st1 = st0.update(b_json)
+    let st1 = st0.update(b_json) catch {
+        PakeError.Malformed | PakeError.Role | PakeError.OffCurve => fail TransferError.Protocol,
+    }
     let session_key = st1.session_key()
     if session_key.len() != 32 {
         fail TransferError.Crypto
@@ -735,7 +753,9 @@ pub fn sender_handshake(
         let id_a = participant_for("local-ip-probe", room, "receiver")
         let id_b = participant_for("local-ip-probe", room, "sender")
         let st = PakeState.init("p384", pw, 1, id_a, id_b, true, .None)
-        let st1 = st.update(init_json)
+        let st1 = st.update(init_json) catch {
+            PakeError.Malformed | PakeError.Role | PakeError.OffCurve => fail TransferError.Protocol,
+        }
         let b_str = st1.public_bytes()
         let b_bytes = std.bytes.of_str(b_str)
         let session_key = st1.session_key()
@@ -773,7 +793,9 @@ pub fn sender_handshake(
     let id_a = participant_id(room, "receiver")
     let id_b = participant_id(room, "sender")
     let st0 = PakeState.init("p384", pw, 1, id_a, id_b, true, .None)
-    let st1 = st0.update(a_json)
+    let st1 = st0.update(a_json) catch {
+        PakeError.Malformed | PakeError.Role | PakeError.OffCurve => fail TransferError.Protocol,
+    }
     let b_str = st1.public_bytes()
     let b_bytes = std.bytes.of_str(b_str)
     let session_key = st1.session_key()
@@ -841,7 +863,7 @@ pub fn send_files(
     relay_pass: str,
     code: str,
     paths: Vec<str>,
-) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio } fails { TransferError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks } fails { TransferError } {
     if paths.len() == 0 {
         fail TransferError.Usage
     }
@@ -1044,7 +1066,7 @@ pub fn receive_files(
     relay_addr: str,
     relay_pass: str,
     code: str,
-) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.sys.Poll } fails { TransferError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks } fails { TransferError } {
     let .Some(hp) = split_host_port(relay_addr) else {
         fail TransferError.Usage
     }
