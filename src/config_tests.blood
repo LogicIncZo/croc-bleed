@@ -95,6 +95,26 @@ test "config parse partial file keeps defaults and derives web relays" {
     assert !Config.is_key("relay_mode2")
 }
 
+test "config parses bracketed IPv6 relay addresses" {
+    let text = "{\"relay\":\"[::1]:20609\",\"web_relays\":[\"[::1]:20609\",\"[2001:db8::1]:9009\"],\"web_bind\":\"[::1]:9014\",\"web_public\":\"[::1]:5173\"}"
+    let file = Config.parse_text(text)?
+    let c = Config.from_file(file)
+    assert c.relay == "[::1]:20609"
+    assert format_data_ports(c.data_ports) == "9010,9011,9012,9013"
+    assert c.web_bind == "[::1]:9014"
+    assert c.web_public == "[::1]:5173"
+    let relays = c.effective_web_relays()
+    assert relays.len() == 2
+    assert relays[0] == "[::1]:20609"
+    assert relays[1] == "[2001:db8::1]:9009"
+    assert parse_relay_value("[::1]:9009") == .Some("[::1]:9009")
+    assert parse_relay_value("[::1]") is .None
+    assert parse_relay_value("[::1]:0") is .None
+    let f = ConfigFile.empty()
+    f.set("relay", "[::1]:20609") catch { _ => assert false }
+    assert (Config.from_file(f)).relay == "[::1]:20609"
+}
+
 test "config parse rejects malformed json and bad types" {
     assert parse_is_err("{")
     assert parse_is_err("[]")

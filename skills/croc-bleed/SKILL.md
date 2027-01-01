@@ -15,8 +15,9 @@ one small native binary with subcommands `relay`, `web`, `send` / `recv` (`recei
 > production-grade for sensitive data. **PQC is not supported:** classical SPAKE2 v2 only, no
 > `pqpake` / ML-KEM. Official peers forced to `--pake pq` or `--confirm` cannot interoperate.
 
-> **Protocol limits:** single regular files only. No folders, symlinks, bundles, resume
-> ranges, stored transfers (`store.enabled=false`), SAS confirmation, or PQC.
+> **Protocol limits:** single regular files and croc text messages (`send --text`). No folders,
+> symlinks, bundles, resume ranges, stored transfers (`store.enabled=false`), SAS
+> confirmation, or PQC.
 
 ## Get the binary
 
@@ -157,7 +158,7 @@ Config file keys, defaults, and accepted forms:
 
 | key | default | notes |
 |---|---|---|
-| `relay` | `1.getcroc.com:9009` | `HOST:PORT`, non-zero port |
+| `relay` | `1.getcroc.com:9009` | `HOST:PORT` (bracketed IPv6 `[::1]:9009` accepted), non-zero port |
 | `pass` | `pass123` | shared relay password |
 | `bind` | `127.0.0.1` | relay bind host (own only) |
 | `port` | `9009` | relay control port (`1..65535`) |
@@ -165,7 +166,7 @@ Config file keys, defaults, and accepted forms:
 | `web_bind` | `127.0.0.1:9014` | web listen `HOST:PORT` |
 | `web_public` | `localhost:5173` | displayed/used public `HOST[:PORT]` |
 | `web_dist` | `webdist` | static assets dir |
-| `web_relays` | (unset; derived from `relay`) | optional list of relay `HOST:PORT` |
+| `web_relays` | (unset; derived from `relay`) | optional list of relay `HOST:PORT` (bracketed IPv6 accepted) |
 | `relay_mode` | `public` | informational: `public` or `own` |
 
 Precedence for effective values:
@@ -198,12 +199,18 @@ Notes:
 ## Sending and receiving (agent recipe)
 
 All flags accept `--flag VALUE` or `--flag=VALUE`. `send` and `receive` print the transfer
-details on stdout before waiting; `receive` writes into the current working directory.
+details on stdout before waiting; `receive` writes into the current working directory unless
+`--out DIR` is given (DIR and missing parents are created; containment is lexical — a
+pre-placed symlinked directory component aborts the receive instead of being followed).
+`--relay`/config relay addresses accept bracketed IPv6 literals like `[::1]:9009`.
 
 Sending (sender blocks until a receiver connects):
 
 ```sh
 croc-bleed send --code word-one-two /path/to/file.bin
+
+# Text message (wire-exact croc SendingText offer; no file arguments allowed)
+croc-bleed send --code word-one-two --text "hello from croc-bleed"
 ```
 
 stdout lines (parse these):
@@ -226,12 +233,21 @@ Receiving:
 mkdir -p /path/to/dest && cd /path/to/dest
 croc-bleed receive word-one-two
 # also accepted: croc-bleed receive --code word-one-two
+
+# Write under another directory (created if missing), collision policy:
+croc-bleed receive --out /path/to/dest word-one-two
+croc-bleed receive --overwrite word-one-two   # default: atomic overwrite
+croc-bleed receive --rename word-one-two      # pick lowest free "name (n).ext"
 ```
 
 Use `--code` / positional code exactly as given; codes are 3-word lowercase hyphenated (4-word
 and legacy ≥6-char strings are also accepted by the parser). Files land in the current
-directory; path traversal is rejected. `receive` fails if the relay is unreachable or pass
-mismatches.
+directory or `--out DIR`; path traversal is rejected. Containment is lexical: a pre-placed
+symlinked directory component inside the destination aborts the transfer (`BadPath`) instead of
+being followed.
+`--overwrite` and `--rename` together are a usage error (exit 2). `receive` fails if the relay
+is unreachable or pass mismatches. A croc text message (`SendingText`) prints the exact payload
+to stdout and leaves no file behind.
 
 With non-default config:
 
@@ -253,5 +269,5 @@ croc-bleed receive --config /path/to/config.json word-one-two
   and `config path` first.
 - Do not put real secrets in examples; generate or ask for the relay password, and avoid
   echoing it into logs where the user might not expect it.
-- Only regular file transfers are supported: reject folders/symlinks/bundles/resume/PQC
-  requests rather than trying workarounds.
+- Only regular file transfers and text messages are supported: reject
+  folders/symlinks/bundles/resume/PQC requests rather than trying workarounds.

@@ -120,7 +120,7 @@ test "fileinfo json uses Go field names and omits extras" {
     assert fi.h == "JseCfYifbaM="
     assert fi.s == 5 && fi.md == 420 && fi.p
     let files: Vec<FileInfo> = [fi]
-    let info = build_sender_info(move files, true)
+    let info = build_sender_info(move files, true, .Files)
     let text = std.json.encode(info)
     assert text.contains("\"FilesToTransfer\":[{\"n\":\"a.txt\",\"fr\":\"./\",\"h\":\"JseCfYifbaM=\",\"s\":5,\"md\":420,\"p\":true}]")
     assert text.contains("\"TotalNumberFolders\":0")
@@ -136,6 +136,23 @@ test "fileinfo json uses Go field names and omits extras" {
     }
 }
 
+
+test "text sender info json is wire exact" {
+    let fi = make_text_file_info("croc-stdin-test", "hello")
+    assert fi.n == "croc-stdin-test"
+    assert fi.fr == "./"
+    assert fi.h == "JseCfYifbaM="
+    assert fi.s == 5 && fi.md == 384 && fi.p
+    let files: Vec<FileInfo> = [fi]
+    let info = build_sender_info(move files, true, .Text)
+    let text = std.json.encode(info)
+    assert text == "{\"FilesToTransfer\":[{\"n\":\"croc-stdin-test\",\"fr\":\"./\",\"h\":\"JseCfYifbaM=\",\"s\":5,\"md\":384,\"p\":true}],\"TotalNumberFolders\":0,\"MachineID\":\"blood\",\"Ask\":false,\"SendingText\":true,\"NoCompress\":true,\"HashAlgorithm\":\"xxhash\",\"ReconnectVersion\":0}"
+    assert text_offer_ok(info)
+    let empty_fi = make_text_file_info("croc-stdin-test", "")
+    let empty_files: Vec<FileInfo> = [empty_fi]
+    let empty_info = build_sender_info(move empty_files, true, .Text)
+    assert !text_offer_ok(empty_info)
+}
 test "sender info decodes official-style fields" {
     let text = "{\"FilesToTransfer\":[{\"n\":\"x.bin\",\"fr\":\"dir/\",\"fs\":\"./x\",\"h\":\"70bbN1HY6Zk=\",\"s\":0,\"m\":\"2024\",\"c\":false,\"e\":false,\"sy\":\"\",\"md\":420,\"tf\":false,\"ig\":false,\"p\":true}],\"EmptyFoldersToTransfer\":null,\"TotalNumberFolders\":0,\"MachineID\":\"other\",\"Ask\":false,\"SendingText\":false,\"NoCompress\":false,\"HashAlgorithm\":\"xxhash\",\"ReconnectVersion\":0,\"NextReconnectRoom\":\"\"}"
     let info = std.json.decode<SenderInfo>(text)?
@@ -192,7 +209,133 @@ test "port and address parsing" {
     assert hp.0 == "127.0.0.1" && hp.1 == 19009
     assert split_host_port("nohost").is_none()
     assert split_host_port(":9009").is_none()
+    let .Some(v6) = split_host_port("[::1]:19009") else {
+        assert(false)
+        return
+    }
+    assert v6.0 == "::1" && v6.1 == 19009
+    let .Some(v6b) = split_host_port("[2001:db8::1]:9009") else {
+        assert(false)
+        return
+    }
+    assert v6b.0 == "2001:db8::1" && v6b.1 == 9009
+    assert split_host_port("[::1]").is_none()
+    assert split_host_port("[::1]:bad").is_none()
+    assert split_host_port("[]:9009").is_none()
+    assert split_host_port("::1:9009").is_none()
     let ports = parse_data_ports("9010, 9011,bad,9013")
     assert ports.len() == 3
     assert ports[0] == 9010 && ports[1] == 9011 && ports[2] == 9013
+}
+
+test "receive destination and rename candidates" {
+    assert rename_path_candidate("video.mkv", 1) == "video (1).mkv"
+    assert rename_path_candidate("dir/a.tar.gz", 2) == "dir/a.tar (2).gz"
+    assert rename_path_candidate("README", 3) == "README (3)"
+    assert rename_path_candidate(".bashrc", 1) == " (1).bashrc"
+    assert receive_destination(.None, "a/b.txt") == "a/b.txt"
+    assert receive_destination(.Some("out"), "a/b.txt") == "out/a/b.txt"
+    assert receive_destination(.Some("out/"), "a.txt") == "out/a.txt"
+}
+
+test "pick rename path avoids collisions on disk" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-rename")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = t.join("video.mkv")?
+        assert pick_rename_path(base)? == base
+        std.sys.Fs.write_atomic(base, std.bytes.of_str("x")) catch { std.sys.IoError { .. } => assert false }
+        let one = t.join("video (1).mkv")?
+        assert pick_rename_path(base)? == one
+        std.sys.Fs.write_atomic(one, std.bytes.of_str("x")) catch { std.sys.IoError { .. } => assert false }
+        let two = t.join("video (2).mkv")?
+        assert pick_rename_path(base)? == two
+    }
+}
+
+test "ensure parent dirs rejects symlinked components" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-symlink")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let elsewhere = t.join("elsewhere")?
+        std.sys.Fs.make_dir_all(elsewhere) catch { std.sys.IoError { .. } => assert false }
+        std.sys.Fs.write_atomic(t.join("elsewhere/keep.txt")?, std.bytes.of_str("sentinel")) catch {
+            std.sys.IoError { .. } => assert false
+        }
+        let link = t.join("link")?
+        std.test.make_dir_link(link, elsewhere)?
+        // A sender-offered "link/file.txt" must be refused, not written through
+        // the pre-placed symlink.
+        let dest = t.join("link/file.txt")?
+        let res: Result<(), TransferError> = try ensure_parent_dirs(dest)
+        assert res.is_err()
+        match res {
+            .Err(.BadPath) => (),
+            _ => assert false,
+        }
+        assert !std.sys.Fs.exists(dest)?
+        assert std.sys.Fs.exists(t.join("elsewhere/keep.txt")?)?
+        // Plain missing parents are still created.
+        let plain = t.join("a/b/c.txt")?
+        ensure_parent_dirs(plain)?
+        assert std.sys.Fs.exists(t.join("a/b")?)?
+    }
+}
+
+test "text file info counts utf-8 bytes and hashes them" {
+    // "héllo" is 6 UTF-8 bytes (h, U+00E9 as two bytes, l, l, o): the size must
+    // count bytes, not runes. XXH64 of 68 c3 a9 6c 6c 6f = 0x3bd06310388ebbe4,
+    // base64 (big-endian digest bytes) as croc writes it.
+    let fi = make_text_file_info("croc-stdin-x", "héllo")
+    assert fi.s == 6
+    assert fi.h == "O9BjEDiOu+Q="
+    assert verify_xxh64(std.bytes.of_str("héllo"), "O9BjEDiOu+Q=")
+}
+
+test "text temp file is created 0600" {
+    provide { std.sys.Host, std.os.Libc } {
+        let path = create_text_temp_file(std.bytes.of_str("payload"))?
+        defer remove_tmp_quiet(path)
+        let st = std.sys.Fs.lstat(path)?
+        assert st.kind is .File
+        assert st.mode.to_u64() & 511 == 384
+    }
+}
+
+test "text offer validation table matches Go" {
+    let fi = "{\"n\":\"croc-stdin-7e1\",\"fr\":\"./\",\"h\":\"O9BjEDiOu+Q=\",\"s\":6,\"m\":\"2024\",\"c\":false,\"e\":false,\"sy\":\"\",\"md\":384,\"tf\":false,\"ig\":false,\"p\":true}"
+    // Positive: a Go-shaped offer decodes and is accepted.
+    let good = decode_text_offer(fi, "null", "0")?
+    assert good.sending_text
+    assert good.files_to_transfer[0].c is .Some(false)
+    assert good.files_to_transfer[0].m == "2024"
+    assert good.empty_folders_to_transfer.is_none()
+    assert text_offer_ok(good)
+    // Size above the 1 MiB cap.
+    let big = fi.replace("\"s\":6", "\"s\":1048577")
+    assert !text_offer_ok(decode_text_offer(big, "null", "0")?)
+    // Name without the croc-stdin- prefix.
+    let badname = fi.replace("\"n\":\"croc-stdin-7e1\"", "\"n\":\"payload.txt\"")
+    assert !text_offer_ok(decode_text_offer(badname, "null", "0")?)
+    // Nested receive root.
+    let nested = fi.replace("\"fr\":\"./\"", "\"fr\":\"dir/\"")
+    assert !text_offer_ok(decode_text_offer(nested, "null", "0")?)
+    // A second file.
+    let second = "${fi},${fi}"
+    assert !text_offer_ok(decode_text_offer(second, "null", "0")?)
+    // Non-empty EmptyFoldersToTransfer.
+    assert !text_offer_ok(decode_text_offer(fi, "[{\"n\":\"sub\",\"fr\":\"./\"}]", "0")?)
+    // TotalNumberFolders must be 0.
+    assert !text_offer_ok(decode_text_offer(fi, "null", "1")?)
+    // An extractable archive.
+    let archive = fi.replace("\"tf\":false", "\"tf\":true")
+    assert !text_offer_ok(decode_text_offer(archive, "null", "0")?)
+    // A symlink target.
+    let symlink = fi.replace("\"sy\":\"\"", "\"sy\":\"elsewhere\"")
+    assert !text_offer_ok(decode_text_offer(symlink, "null", "0")?)
+}
+
+priv fn decode_text_offer(files_json: str, empty_json: str, total: str) -> SenderInfo fails { std.json.Bad } {
+    let text = "{\"FilesToTransfer\":[${files_json}],\"EmptyFoldersToTransfer\":${empty_json},\"TotalNumberFolders\":${total},\"MachineID\":\"other\",\"Ask\":false,\"SendingText\":true,\"NoCompress\":true,\"HashAlgorithm\":\"xxhash\",\"ReconnectVersion\":0}"
+    std.json.decode<SenderInfo>(text)?
 }

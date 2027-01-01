@@ -298,6 +298,18 @@ pub fn verify_xxh64_file(path: str, size: u64, expected_b64: str) -> bool needs 
     true
 }
 
+/// Whether a `fileinfo` offer is regular files or a croc text message.
+@derive(Eq, Show, Copy)
+pub enum SendKind {
+    Files,
+    Text,
+}
+
+/// Maximum text payload accepted by croc v11.7.5 (`maxTextTransferBytes`).
+pub const MAX_TEXT_BYTES: u64 = 1048576
+/// Prefix croc v11.7.5 requires on the single `FileInfo` of a text transfer.
+pub const TEXT_FILE_PREFIX: str = "croc-stdin-"
+
 /// Build the `FileInfo` for a file on disk (hashed by streaming; never held in memory).
 pub fn make_file_info_file(name: str, path: str) -> Option<FileInfo> needs { std.sys.Fs, std.os.Libc } {
     let st = std.sys.Fs.lstat(path) catch {
@@ -314,14 +326,62 @@ pub fn make_file_info_file(name: str, path: str) -> Option<FileInfo> needs { std
     })
 }
 
+/// Build the wire-exact `FileInfo` croc v11.7.5 sends for a `--text` payload:
+/// prefix `croc-stdin-`, receive root `./`, XXH64 of the UTF-8 bytes, size in
+/// bytes, and the 0600 mode of Go's `os.CreateTemp` file (md 384).
+pub fn make_text_file_info(name: str, text: str) -> FileInfo {
+    let data = std.bytes.of_str(text)
+    let digest = xxh64_digest(data)
+    FileInfo {
+        n: name.clone(),
+        fr: "./",
+        h: std.enc.base64_str(digest, .Standard),
+        s: text.len(),
+        md: 384,
+        p: true,
+    }
+}
+
+/// True when `info` is an acceptable croc text offer (or is not a text offer).
+pub fn text_offer_ok(info: SenderInfo) -> bool {
+    if !info.sending_text {
+        return true
+    }
+    if info.files_to_transfer.len() != 1 || info.total_number_folders != 0 {
+        return false
+    }
+    if info.empty_folders_to_transfer is .Some(list) {
+        if list.len() != 0 {
+            return false
+        }
+    }
+    let fi = info.files_to_transfer[0]
+    if fi.s == 0 || fi.s > MAX_TEXT_BYTES {
+        return false
+    }
+    if fi.sy.len() != 0 {
+        return false
+    }
+    if fi.tf is .Some(true) {
+        return false
+    }
+    if !fi.n.starts_with(TEXT_FILE_PREFIX) {
+        return false
+    }
+    let .Some(safe) = safe_relative_path(fi.fr, fi.n) else {
+        return false
+    }
+    safe == fi.n && !fi.n.contains("/") && !fi.n.contains("\\")
+}
+
 /// Build the `SenderInfo` sent in the `fileinfo` message.
-pub fn build_sender_info(move files: Vec<FileInfo>, no_compress: bool) -> SenderInfo {
+pub fn build_sender_info(move files: Vec<FileInfo>, no_compress: bool, kind: SendKind) -> SenderInfo {
     SenderInfo {
         files_to_transfer: files,
         total_number_folders: 0,
         machine_id: "blood",
         ask: false,
-        sending_text: false,
+        sending_text: kind is .Text,
         no_compress: no_compress,
         hash_algorithm: "xxhash",
         reconnect_version: 0,
@@ -489,8 +549,26 @@ pub fn parse_u16(text: str) -> Option<u16> {
     .Some(v.to_u16())
 }
 
-/// Split `host:port` into its host and parsed port.
+/// Split `host:port` or `[ipv6]:port` into its host and parsed port.
 pub fn split_host_port(addr: str) -> Option<(str, u16)> {
+    if addr.starts_with("[") {
+        let close_opt: Option<u64> = try {
+            Option.Some(addr.find("]")?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        let .Some(close) = close_opt else {
+            return .None
+        }
+        if close <= 1 || close + 1 >= addr.len() || addr.byte(close + 1) != 58u8 {
+            return .None
+        }
+        let host = addr[1..close].clone()
+        let .Some(port) = parse_u16(addr[close + 2..addr.len()]) else {
+            return .None
+        }
+        return .Some((host, port))
+    }
     let parts = addr.split(":")
     if parts.len() != 2 {
         return .None
@@ -928,12 +1006,42 @@ priv fn send_file_chunks(
     }
 }
 
+priv fn create_text_temp_file(text: [u8]) -> str needs { std.sys.Fs, std.sys.Random } fails { TransferError } {
+    let attempt: u64 = 0
+    while attempt < 16 {
+        let random = std.sys.Random.bytes(8) catch {
+            std.os.Errno { .. } => fail TransferError.Random,
+        }
+        let hex = std.enc.hex_str(random.view_of())
+        let name = "croc-stdin-${hex}"
+        let exists = std.sys.Fs.exists(name) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+        if !exists {
+            // Create exclusively with 0600 (matching the advertised md 384 and
+            // Go's `os.CreateTemp`); `write_atomic` would leave it 0644.
+            let os_path = std.path.OsPath.from_str(name)
+            let fd = std.sys.Fs.open_mode_os(os_path, std.sys.OpenHow.CreateNew, 384u32) catch {
+                std.sys.IoError { .. } => fail TransferError.File,
+            }
+            std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write(name, text.to_vec()) catch {
+                std.sys.IoError { .. } => fail TransferError.File,
+            }
+            return name
+        }
+        attempt += 1
+    }
+    fail TransferError.File
+}
+
 /// Send files to a receiver already waiting behind `code`.
 pub fn send_files(
     relay_addr: str,
     relay_pass: str,
     code: str,
     paths: Vec<str>,
+    sending_text: bool,
 ) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks } fails { TransferError } {
     if paths.len() == 0 {
         fail TransferError.Usage
@@ -949,7 +1057,16 @@ pub fn send_files(
         let .Some(name) = base_name(path) else {
             fail TransferError.File
         }
-        let .Some(info) = make_file_info_file(name, path) else {
+        let info_opt: Option<FileInfo> = if sending_text {
+            let content = std.sys.Fs.read_text(path) catch {
+                std.sys.IoError { .. } => fail TransferError.File,
+                std.Malformed { .. } => fail TransferError.File,
+            }
+            Option.Some(make_text_file_info(name, content))
+        } else {
+            make_file_info_file(name, path)
+        }
+        let .Some(info) = info_opt else {
             fail TransferError.File
         }
         blobs.push(PreparedFile { path: path.clone(), name: name, size: info.s })
@@ -995,7 +1112,8 @@ pub fn send_files(
         fail TransferError.Protocol
     }
     send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: peer_addr })?
-    let info = build_sender_info(move infos, true)
+    let kind: SendKind = if sending_text { .Text } else { .Files }
+    let info = build_sender_info(move infos, true, kind)
     let info_json = std.json.encode(info)
     send_msg_raw(ctl, .Some(key), Message { t: "fileinfo", b: std.bytes.of_str(info_json) })?
     loop {
@@ -1030,6 +1148,24 @@ pub fn send_files(
         send_msg_raw(ctl, .Some(key), Message { t: "close-recipient" })?
     }
     std.sys.Stdio.eprintln("transfer complete")
+}
+
+/// Send a croc v11.7.5 text message: one `croc-stdin-` FileInfo with
+/// `SendingText: true`; the UTF-8 argument is the payload.
+pub fn send_text(
+    relay_addr: str,
+    relay_pass: str,
+    code: str,
+    text: [u8],
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks } fails { TransferError } {
+    if text.len() == 0 || text.len() > MAX_TEXT_BYTES {
+        fail TransferError.Usage
+    }
+    let tmp_path = create_text_temp_file(text)?
+    defer remove_tmp_quiet(tmp_path)
+    let paths: Vec<str> = Vec.with_capacity(1)
+    paths.push(tmp_path.clone())
+    send_files(relay_addr, relay_pass, code, paths, true)?
 }
 
 priv fn send_recipient_ready(
@@ -1173,42 +1309,158 @@ priv fn remove_tmp_quiet(path: str) needs { std.os.Libc, std.sys.Stdio } {
     }
 }
 
-priv fn ensure_parent_dirs(path: str) -> () needs { std.sys.Fs } fails { TransferError } {
-    let parts = path.split("/")
-    if parts.len() <= 1 {
-        return
+/// Fail `TransferError.BadPath` when any existing component of `dir` is a
+/// symbolic link. `std.sys.Fs.lstat` inspects each path prefix itself, so a
+/// pre-placed symlinked directory component (which `make_dir_all` would
+/// follow) cannot redirect writes outside cwd or `--out`. Missing components
+/// are fine — they are created afterwards.
+priv fn reject_symlink_parents(dir: str) -> () needs { std.sys.Fs } fails { TransferError } {
+    let parts = dir.split("/")
+    let prefix = std.text.with_capacity(dir.len() + 1)
+    if dir.starts_with("/") {
+        prefix.push("/")
     }
-    let dir = std.text.with_capacity(path.len())
-    for i in 0..parts.len() - 1 {
-        let part = parts[i]
-        if part.len() == 0 {
+    for i in 0..parts.len() {
+        let comp = parts[i]
+        if comp.len() == 0 {
             continue
         }
-        if dir.len() > 0 {
-            dir.push("/")
+        if prefix.len() > 0 && !prefix.ends_with("/") {
+            prefix.push("/")
         }
-        dir.push(part)
-        let exists = std.sys.Fs.exists(dir) catch {
-            std.sys.IoError { .. } => fail TransferError.File,
+        prefix.push(comp)
+        let st = std.sys.Fs.lstat(prefix) catch {
+            std.sys.IoError { .. } => continue,
         }
-        if !exists {
-            std.sys.Fs.create_dir(dir) catch {
+        if st.kind is .Symlink {
+            fail TransferError.BadPath
+        }
+    }
+}
+
+priv fn ensure_parent_dirs(path: str) -> () needs { std.sys.Fs } fails { TransferError } {
+    let parent: Option<str> = try {
+        Option.Some(std.path.parent(path)?)
+    } catch {
+        NotFound { .. } => .None,
+    }
+    if parent is .Some(dir) {
+        if dir.len() > 0 && dir != "." && dir != "/" {
+            reject_symlink_parents(dir)?
+            std.sys.Fs.make_dir_all(dir) catch {
                 std.sys.IoError { .. } => fail TransferError.File,
             }
         }
     }
 }
 
-/// Receive files offered behind `code` into the current directory.
+/// `name (n).ext` collision-name candidate, matching croc's `unusedReceiveName`
+/// (Go `path.Ext` semantics for the final path element).
+pub fn rename_path_candidate(path: str, n: u64) -> str {
+    let base_start: u64 = 0
+    let i: u64 = 0
+    while i < path.len() {
+        if path.byte(i) == 47u8 {
+            base_start = i + 1
+        }
+        i += 1
+    }
+    let dot_pos: u64 = path.len()
+    let j: u64 = base_start
+    while j < path.len() {
+        if path.byte(j) == 46u8 {
+            dot_pos = j
+        }
+        j += 1
+    }
+    let out = std.text.with_capacity(path.len() + 16)
+    out.push(path[0..base_start])
+    out.push(path[base_start..dot_pos])
+    out.push(" (")
+    out.push_u64(n)
+    out.push(")")
+    out.push(path[dot_pos..path.len()])
+    out
+}
+
+/// Destination path under optional `--out DIR`. `safe` has already passed
+/// `safe_relative_path`, so the join stays inside DIR lexically; symlinked
+/// parent components are refused separately at write time (`ensure_parent_dirs`).
+pub fn receive_destination(out_dir: Option<str>, safe: str) -> str {
+    if out_dir is .Some(dir) {
+        if dir.len() > 0 {
+            let out = std.text.with_capacity(dir.len() + 1 + safe.len())
+            out.push(dir)
+            if !dir.ends_with("/") {
+                out.push("/")
+            }
+            out.push(safe)
+            return out
+        }
+    }
+    safe.clone()
+}
+
+priv fn pick_rename_path(path: str) -> str needs { std.sys.Fs } fails { TransferError } {
+    let exists = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { .. } => fail TransferError.File,
+    }
+    if !exists {
+        return path.clone()
+    }
+    let n: u64 = 1
+    while n < 1000000 {
+        let cand = rename_path_candidate(path, n)
+        let cand_exists = std.sys.Fs.exists(cand) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+        if !cand_exists {
+            return cand
+        }
+        n += 1
+    }
+    fail TransferError.File
+}
+
+priv fn unique_text_temp_path(out_dir: Option<str>) -> str needs { std.sys.Fs, std.sys.Random } fails { TransferError } {
+    let attempt: u64 = 0
+    while attempt < 16 {
+        let random = std.sys.Random.bytes(8) catch {
+            std.os.Errno { .. } => fail TransferError.Random,
+        }
+        let hex = std.enc.hex_str(random.view_of())
+        let name = "croc-stdin-${hex}.croc-tmp"
+        let path = receive_destination(out_dir, name)
+        let exists = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+        if !exists {
+            return path
+        }
+        attempt += 1
+    }
+    fail TransferError.File
+}
+
+/// Receive files (or a text message) offered behind `code`.
 pub fn receive_files(
     relay_addr: str,
     relay_pass: str,
     code: str,
+    out_dir: Option<str>,
+    rename: bool,
 ) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks } fails { TransferError } {
     let .Some(hp) = split_host_port(relay_addr) else {
         fail TransferError.Usage
     }
     let (host, port) = hp
+    if out_dir is .Some(dir) {
+        if dir.len() > 0 {
+            std.sys.Fs.make_dir_all(dir) catch {
+                std.sys.IoError { .. } => fail TransferError.File,
+            }
+        }
+    }
     let room = Room.from_code(code)
     let passphrase = Pass.from_code(code)
     let (ctl, parts) = dial_relay(host, port, relay_pass, room)?
@@ -1265,6 +1517,13 @@ pub fn receive_files(
         }
         paths.push(safe)
     }
+    let is_text = info.sending_text
+    if !text_offer_ok(info) {
+        send_msg_raw(ctl, .Some(key), Message { t: "error", m: "invalid text offer" }) catch {
+            err => std.sys.Stdio.eprintln("croc-bleed: failed to report error: $err"),
+        }
+        fail TransferError.Protocol
+    }
     let compressed = !info.no_compress
     // The first data room was opened early; open any extra rooms the payload
     // needs now that its size is known.
@@ -1287,21 +1546,30 @@ pub fn receive_files(
     }
     for i in 0..count {
         let fi = info.files_to_transfer[i]
-        let path = paths[i]
         std.sys.Stdio.eprintln("receiving ${fi.n}")
+        let base_dest = receive_destination(out_dir, paths[i])
+        let dest = if !is_text && rename {
+            pick_rename_path(base_dest)?
+        } else {
+            base_dest
+        }
         if fi.s == 0 {
             if !verify_xxh64([], fi.h) {
                 fail TransferError.Hash
             }
-            ensure_parent_dirs(path)?
-            std.sys.Fs.write_atomic(path, []) catch {
+            ensure_parent_dirs(dest)?
+            std.sys.Fs.write_atomic(dest, []) catch {
                 std.sys.IoError { .. } => fail TransferError.File,
             }
             continue
         }
         send_recipient_ready(ctl, key, i)?
-        ensure_parent_dirs(path)?
-        let tmp_path = path.concat(".croc-tmp")
+        let tmp_path = if is_text {
+            unique_text_temp_path(out_dir)?
+        } else {
+            ensure_parent_dirs(dest)?
+            dest.concat(".croc-tmp")
+        }
         let out_fd = std.sys.Fs.open(tmp_path, std.sys.OpenHow.Truncate) catch {
             std.sys.IoError { .. } => fail TransferError.File,
         }
@@ -1333,11 +1601,27 @@ pub fn receive_files(
             remove_tmp_quiet(tmp_path)
             fail TransferError.Hash
         }
-        std.os.rename(tmp_path, path) catch {
-            std.os.Errno { .. } => {
-                remove_tmp_quiet(tmp_path)
-                fail TransferError.File
-            },
+        if is_text {
+            let text_bytes = std.sys.Fs.read(tmp_path) catch {
+                std.sys.IoError { .. } => {
+                    remove_tmp_quiet(tmp_path)
+                    fail TransferError.File
+                },
+            }
+            std.sys.Stdio.write_out(text_bytes.view_of()) catch {
+                std.sys.IoError { .. } => {
+                    remove_tmp_quiet(tmp_path)
+                    fail TransferError.Io
+                },
+            }
+            remove_tmp_quiet(tmp_path)
+        } else {
+            std.os.rename(tmp_path, dest) catch {
+                std.os.Errno { .. } => {
+                    remove_tmp_quiet(tmp_path)
+                    fail TransferError.File
+                },
+            }
         }
     }
     send_msg_raw(ctl, .Some(key), Message { t: "finished" })?

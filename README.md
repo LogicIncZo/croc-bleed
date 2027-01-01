@@ -36,6 +36,12 @@ access (or a warmed package cache) to fetch the pinned git dep + Blood packages.
   local-IP probe (`pake1`/`pake2`/`ips?`), `externalip` channel confirmation.
 - Transfer: `fileinfo` / `recipientready` / position-tagged AES-256-GCM chunks over data rooms,
   XXH64 verification, `close-sender` / `close-recipient` / `finished`, zero-length files.
+- Text messages: `send --text TEXT` (wire-exact `SendingText` offer with one `croc-stdin-`
+  FileInfo, XXH64; receiver prints the exact UTF-8 payload to stdout and leaves no file behind).
+- Receive destinations: `receive --out DIR` (creates missing dirs; containment is lexical —
+  a pre-placed symlinked directory component aborts the transfer instead of being followed),
+  default atomic overwrite, `--rename` (`name (n).ext`), and `--relay` bracketed IPv6
+  literals (`[::1]:9009`) in CLI/config validation.
 - Code phrases: 7223-word v11.7.5 wordlist, 3-word / 4-word / legacy parsing, room SHA-256,
   relay selection index.
 - Web server (`croc-bleed web`): serves the official v11.7.5 React/Vite web client from `webdist/`,
@@ -50,8 +56,9 @@ access (or a warmed package cache) to fetch the pinned git dep + Blood packages.
   (`/`), the rebranded `/app/` shell and `default.txt`; the official React/Vite SPA, engine
   worker, Go SSH WASM/xterm, blog and brand assets stay static files (hybrid build).
 - CLI: `relay`, `send`, `receive`, `web`, `config`, `setup` with `--relay`, `--pass`, `--code`,
-  `--bind`, `--port`, `--data-ports`, `--public`, `--relays`, `--ports`, `--dist`, `--relay-host`,
-  `--relay-port`, `--config`, and JSON config file / env precedence.
+  `--text`, `--out`, `--overwrite`, `--rename`, `--bind`, `--port`, `--data-ports`, `--public`,
+  `--relays`, `--ports`, `--dist`, `--relay-host`, `--relay-port`, `--config`, and JSON config
+  file / env precedence.
 - Config/setup workflow: `croc-bleed setup --relay public|own ... --tunnel none|opentunnel`
   and `croc-bleed config path|show|get|set|unset|reset`, documented below and in the tracked
   agent skill `skills/croc-bleed/SKILL.md`.
@@ -195,11 +202,11 @@ symlinked into the local OpenCode skills directory on machines where it is insta
 
 ## Verified
 
-- `blood check`, `blood test` (74 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
+- `blood check`, `blood test` (77 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
   SIEC255 and P-384), `blood lint` (0 findings), `blood build`.
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
-  small text, and empty file) in all three directions: official → Blood, Blood → official,
-  Blood → Blood, using a Blood-hosted relay.
+  small text file, text messages, and empty file) in all three directions: official → Blood,
+  Blood → official, Blood → Blood, using a Blood-hosted relay.
 - Full end-to-end matrix passes (`scripts/e2e_web_cli.py`, headless Chromium via Playwright,
   SHA-256 verified): CLI → browser 200 KiB (multi-channel) and 4 KiB (single channel),
   browser → CLI 200 KiB, official `croc` (`--transport relay`) → browser, CLI ↔ CLI
@@ -281,4 +288,4 @@ probe; they work fine against a directly reachable relay.
 - Advertises no extra `pake.Features`, so official v11.7.5 peers downgrade to this subset.
   Official peers forced to `--pake pq` or `--confirm` cannot interoperate.
 - Relay peer address is reported as `127.0.0.1:0` (Blood's `std.sys.Net` has no remote-peer API).
-- Files are streamed from/to disk in 32 KiB chunks (sender/receiver peak RSS ~15–18 MB for a 128 MiB transfer); `--relay` parses `host:port`, not bracketed IPv6.
+- Files are streamed from/to disk in 32 KiB chunks (sender/receiver peak RSS ~15–18 MB for a 128 MiB transfer); `--relay` accepts `HOST:PORT` and bracketed IPv6 literals such as `[::1]:9009`.
