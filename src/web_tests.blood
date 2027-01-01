@@ -337,40 +337,294 @@ test "web authority relays and local host" {
     assert Web.format_address("::1", 9009) == "[::1]:9009"
 }
 
-test "web http head parsing" {
-    let head = "GET /config.js?v=1 HTTP/1.1\r\nHost: example.test\r\nUser-Agent: curl/8.5.0\r\nConnection: keep-alive"
-    let req_opt = Web.parse_head(head)
-    match req_opt {
-        .Some(req) => {
-            assert req.method == "GET"
-            assert req.target == "/config.js?v=1"
-            assert req.path == "/config.js"
-            assert req.query == "v=1"
-            assert req.headers.len() == 3
-            assert req.headers[0].name == "host" && req.headers[0].value == "example.test"
-            assert req.headers[1].name == "user-agent" && req.headers[1].value == "curl/8.5.0"
-            assert req.headers[2].name == "connection" && req.headers[2].value == "keep-alive"
+
+test "web response bytes exact for errors and head" {
+    let tx = std.bytes.Bytes.with_capacity(256)
+    queue_simple(mut tx, 404u16, "Not Found", b"404 page not found\n")
+    let expected = "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 19\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n\r\n404 page not found\n"
+    assert std.bytes.cmp(tx.view_of(), std.bytes.of_str(expected)) == .Equal
+
+    let head_tx = std.bytes.Bytes.with_capacity(128)
+    let extra: Vec<str> = Vec.new()
+    queue_http(mut head_tx, 200u16, "OK", b"ok\n", .Some("text/plain; charset=utf-8"), extra, true)
+    let head_expected = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+    assert std.bytes.cmp(head_tx.view_of(), std.bytes.of_str(head_expected)) == .Equal
+
+    let cfg_tx = std.bytes.Bytes.with_capacity(256)
+    let cfg_extra: Vec<str> = Vec.new()
+    cfg_extra.push("Cache-Control: no-store")
+    cfg_extra.push("X-Content-Type-Options: nosniff")
+    queue_http(mut cfg_tx, 200u16, "OK", b"x", .Some("text/javascript; charset=utf-8"), cfg_extra, false)
+    let cfg_expected = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 1\r\nContent-Type: text/javascript; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\nx"
+    assert std.bytes.cmp(cfg_tx.view_of(), std.bytes.of_str(cfg_expected)) == .Equal
+}
+
+test "web bridge client frames forward and close codes" {
+    let mask: [u8; 4] = [1, 2, 3, 4]
+    let inbuf = std.bytes.Bytes.with_capacity(128)
+    let outbox = std.bytes.Bytes.with_capacity(128)
+    let up_out = std.bytes.Bytes.with_capacity(128)
+    let ws_frag: u8 = 0u8
+    let first = web_ws_encode_masked(2u8, b"he", false, mask)
+    inbuf.push_bytes(first)
+    assert bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) is .None
+    assert ws_frag == 2u8
+    assert std.bytes.cmp(up_out.view_of(), b"he") == .Equal
+    let second = web_ws_encode_masked(0u8, b"llo", true, mask)
+    inbuf.push_bytes(second)
+    assert bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) is .None
+    assert ws_frag == 0u8
+    assert std.bytes.cmp(up_out.view_of(), b"hello") == .Equal
+
+    let ping = web_ws_encode_masked(9u8, b"abc", true, mask)
+    inbuf.push_bytes(ping)
+    assert bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) is .None
+    let pong = Web.ws_encode(10u8, b"abc", true)
+    assert std.bytes.cmp(outbox.view_of(), pong) == .Equal
+
+    let text = web_ws_encode_masked(1u8, b"hi", true, mask)
+    inbuf.push_bytes(text)
+    match bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) {
+        .Some(code) => assert code == 1003u16,
+        .None => assert false,
+    }
+
+    let close = web_ws_encode_masked(8u8, [0x03u8, 0xe8u8], true, mask)
+    inbuf.push_bytes(close)
+    match bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) {
+        .Some(code) => assert code == 1000u16,
+        .None => assert false,
+    }
+}
+
+test "web upstream frames strip pings and fragment oversize" {
+    let outbox = std.bytes.Bytes.with_capacity(256)
+    let up_in = std.bytes.Bytes.with_capacity(256)
+    up_in.push_str("croc")
+    up_in.push_u32_le(1u32)
+    up_in.push_byte(1u8)
+    drain_upstream_frames(mut outbox, mut up_in)
+    assert outbox.len() == 0
+    assert up_in.len() == 0
+
+    up_in.push_str("croc")
+    up_in.push_u32_le(2u32)
+    up_in.push_bytes(b"hi")
+    drain_upstream_frames(mut outbox, mut up_in)
+    let wire_expected = std.bytes.Bytes.with_capacity(16)
+    wire_expected.push_str("croc")
+    wire_expected.push_u32_le(2u32)
+    wire_expected.push_bytes(b"hi")
+    let expected = Web.ws_encode(2u8, wire_expected.view_of(), true)
+    assert std.bytes.cmp(outbox.view_of(), expected) == .Equal
+
+    outbox.clear()
+    let big = Vec.filled<u8>(70000u64, 7u8)
+    let frame = Web.ws_encode(2u8, big, true)
+    let wiring = std.bytes.Bytes.with_capacity(16)
+    wiring.push_str("croc")
+    wiring.push_u32_le(70000u32)
+    wiring.push_bytes(big)
+    let _ = frame
+    up_in.push_bytes(wiring.view_of())
+    drain_upstream_frames(mut outbox, mut up_in)
+    let first = Web.ws_encode(2u8, wiring.view_of()[0..65536], false)
+    assert outbox.len() > first.len()
+    assert std.bytes.cmp(outbox.view_of()[0..first.len()], first) == .Equal
+}
+
+priv fn web_test_tcp_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(listener) catch {
+        err => {
+            std.sys.Net.close_quiet(move listener)
+            fail err
         },
-        .None => assert(false),
     }
-    match Web.parse_head("HEAD / HTTP/1.1\r\nHost: x") {
-        .Some(req) => {
-            assert req.method == "HEAD"
-            assert req.path == "/"
-            assert req.query == ""
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) catch {
+        err => {
+            std.sys.Net.close_quiet(move listener)
+            fail err
         },
-        .None => assert(false),
     }
-    match Web.parse_head("POST /healthz HTTP/1.1\r\nHost: x") {
-        .Some(req) => assert req.method == "POST",
-        .None => assert(false),
+    let server = std.sys.Net.accept(listener) catch {
+        err => {
+            std.sys.Net.close_quiet(move client)
+            std.sys.Net.close_quiet(move listener)
+            fail err
+        },
     }
-    match Web.parse_head("garbage") {
-        .Some(_) => assert(false),
-        .None => assert(true),
+    std.sys.Net.close_quiet(move listener)
+    (client, server)
+}
+
+test "web content type is case insensitive" {
+    assert Web.content_type_for("APP/MAIN.JS") == "text/javascript; charset=utf-8"
+    assert Web.content_type_for("a.CSS") == "text/css; charset=utf-8"
+    assert Web.content_type_for("INDEX.HTML") == "text/html; charset=utf-8"
+    assert Web.content_type_for("font.WOFF2") == "font/woff2"
+    assert Web.content_type_for("x.WASM") == "application/wasm"
+    assert Web.content_type_for("logo.PNG") == "image/png"
+}
+
+test "web ws admission capacity and pending sweep" {
+    let q = Shared.new_mutex<WsQueue>(WsQueue.new())
+    defer q.release_mutex()
+    let i: u64 = 0
+    while i < WS_MAX_SESSIONS {
+        assert queue_reserve(q)
+        i += 1
     }
-    match Web.parse_head("GET / HTTP/2.0") {
-        .Some(_) => assert(false),
-        .None => assert(true),
+    assert !queue_reserve(q)
+    assert queue_admitted(q) == WS_MAX_SESSIONS
+    queue_release(q)
+    assert queue_admitted(q) == WS_MAX_SESSIONS - 1
+    assert queue_reserve(q)
+    assert queue_admitted(q) == WS_MAX_SESSIONS
+
+    let q2 = Shared.new_mutex<WsQueue>(WsQueue.new())
+    defer q2.release_mutex()
+    assert queue_reserve(q2)
+    assert queue_reserve(q2)
+    q2.with_mutex { s =>
+        s.pending.insert(10u64, PendingUp { fd: 41, since_ns: 1_000_000_000u64 })
+        s.pending.insert(11u64, PendingUp { fd: 42, since_ns: 4_500_000_000u64 })
+    }
+    let stale = queue_sweep_stale(q2, 6_000_000_000u64, WS_PENDING_TTL_NS)
+    assert stale.len() == 1
+    assert stale[0] == 41
+    assert queue_admitted(q2) == 1
+    assert q2.with_mutex { s => s.pending.lookup(11u64) is .Some(_) }
+    assert q2.with_mutex { s => s.pending.lookup(10u64) is .None }
+
+    let q3 = Shared.new_mutex<WsQueue>(WsQueue.new())
+    defer q3.release_mutex()
+    q3.with_mutex { s => s.closed = true }
+    assert !queue_reserve(q3)
+}
+
+test "web ws failed detach releases slot and fd entry" {
+    let q = Shared.new_mutex<WsQueue>(WsQueue.new())
+    defer q.release_mutex()
+    assert queue_reserve(q)
+    q.with_mutex { s => s.pending.insert(7u64, PendingUp { fd: -1, since_ns: 0u64 }) }
+    let up_opt: Option<i32> = q.with_mutex { s =>
+        match s.pending.remove(7u64) {
+            .Some(p) => Option.Some(p.fd),
+            .None => Option.None,
+        }
+    }
+    provide { std.sys.Host, std.os.Libc } {
+        detach_abort_upstream(q, up_opt)
+    }
+    assert queue_admitted(q) == 0
+    assert q.with_mutex { s => s.pending.lookup(7u64) is .None }
+}
+
+test "web ws dial is bounded and relay addrs pre-resolved" {
+    provide { std.sys.Host, std.os.Libc } {
+        let relays: Vec<str> = Vec.new()
+        relays.push("localhost:9009")
+        relays.push("127.0.0.1:9010")
+        let ports: Vec<u16> = Vec.new()
+        ports.push(9009)
+        let opts = WebOptions {
+            bind_host: "127.0.0.1",
+            bind_port: 9014,
+            public_host: "localhost",
+            public_port: 5173,
+            relays: relays,
+            relay_host: "127.0.0.1",
+            relay_port: 9009,
+            ports: ports,
+            password: "pass123",
+            dist: "webdist",
+        }
+        let addrs = resolve_relay_addrs(opts)
+        assert addrs.lookup("localhost") is .Some(_)
+        assert addrs.lookup("127.0.0.1") is .Some(_)
+
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let ok = dial_upstream_addr(std.sys.SocketAddr.localhost(port), 500_000_000u64)
+        match ok {
+            .Some(raw) => web_close_fd(raw),
+            .None => assert false,
+        }
+
+        assert dial_upstream_addr(std.sys.SocketAddr.localhost(1), 300_000_000u64) is .None
+
+        let start = std.sys.Clock.now()
+        let hole = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0xC0000201u32), 81u16)
+        assert dial_upstream_addr(hole, 150_000_000u64) is .None
+        let elapsed = std.sys.Clock.now() - start
+        assert elapsed <= 2_000_000_000u64
+    }
+}
+
+test "web ws worker stops promptly on shutdown" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let (client_peer, client_job) = web_test_tcp_pair() catch {
+            std.sys.IoError { .. } => {
+                assert false
+                (std.os.from_raw(-1), std.os.from_raw(-1))
+            },
+        }
+        let (up_peer, up_job) = web_test_tcp_pair() catch {
+            std.sys.IoError { .. } => {
+                std.sys.Net.close_quiet(move client_peer)
+                std.sys.Net.close_quiet(move client_job)
+                assert false
+                (std.os.from_raw(-1), std.os.from_raw(-1))
+            },
+        }
+        defer std.sys.Net.close_quiet(move client_peer)
+        defer std.sys.Net.close_quiet(move up_peer)
+        let queue = Shared.new_mutex<WsQueue>(WsQueue.new())
+        defer queue.release_mutex()
+        let wake = Shared.new<std.sync.Semaphore>(std.sync.Semaphore.new(0u64))
+        defer wake.release()
+        assert queue_reserve(queue)
+        std.sys.Net.set_nonblocking(client_job, true) catch { std.sys.IoError { .. } => assert false }
+        std.sys.Net.set_nonblocking(up_job, true) catch { std.sys.IoError { .. } => assert false }
+        queue.with_mutex { s =>
+            s.jobs.push(WsJob {
+                client_raw: std.os.into_raw(move client_job),
+                buffered: std.bytes.Bytes.new(),
+                upstream_raw: std.os.into_raw(move up_job),
+            })
+        }
+        scope {
+            let task = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            // Wait on real traffic through the bridge so it is active in its poll loop.
+            let mask: [u8; 4] = [1, 2, 3, 4]
+            let frame = web_ws_encode_masked(2u8, b"hi", true, mask)
+            let sent_ok: bool = try {
+                std.sys.Net.send(client_peer, frame)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            assert sent_ok
+            let got_job = std.bytes.Bytes.with_capacity(8)
+            let n_got: u64 = std.sys.Net.recv(up_peer, mut got_job) catch {
+                std.sys.IoError { .. } => 0u64,
+            }
+            assert n_got == 2 && std.bytes.cmp(got_job.view_of(), b"hi") == .Equal
+            let start = std.sys.Clock.now()
+            queue.with_mutex { s => s.closed = true }
+            sem_post(wake, 1u64)
+            let _ = std.tasks.Task.join_ok<()>(move task)
+            let elapsed = std.sys.Clock.now() - start
+            assert elapsed < 1_000_000_000u64
+        }
+        assert queue_admitted(queue) == 0
+        let got = std.bytes.Bytes.with_capacity(16)
+        let n1 = std.sys.Net.recv(client_peer, mut got) catch { std.sys.IoError { .. } => 999 }
+        assert n1 == 0
+        let got2 = std.bytes.Bytes.with_capacity(16)
+        let n2 = std.sys.Net.recv(up_peer, mut got2) catch { std.sys.IoError { .. } => 999 }
+        assert n2 == 0
     }
 }

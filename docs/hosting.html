@@ -41,16 +41,16 @@
     <table>
       <tr><th>Layer</th><th>What it is</th><th>Footprint</th></tr>
       <tr><td>Relay</td><td><code>croc-bleed relay</code>, Blood, bound to <code>127.0.0.1:9009</code> + data ports <code>9010–9013</code></td><td>~3 MB RSS</td></tr>
-      <tr><td>Web server</td><td><code>croc-bleed web</code>, Blood, bound to <code>127.0.0.1:9014</code>; serves <code>webdist/</code> + <code>/ws</code> bridge</td><td>~4.4 MB RSS</td></tr>
+      <tr><td>Web server</td><td><code>croc-bleed web</code>, Blood over blood-web <code>web.http</code>/<code>pkg/http</code>, bound to <code>127.0.0.1:9014</code>; serves <code>webdist/</code> + <code>/ws</code> bridge</td><td>~90 MB RSS idle (64-worker <code>/ws</code> pool; ~171 MB at 64 concurrent bridges)</td></tr>
       <tr><td>TLS edge</td><td>a minimal reverse proxy or platform TLS terminator (HTTPS + WebSocket upgrade)</td><td>whatever you already run</td></tr>
-      <tr><td>Disk</td><td>one ~1.3 MB binary + ~13 MB web client assets</td><td>~15 MB</td></tr>
+      <tr><td>Disk</td><td>one ~1.9 MB binary + ~13 MB web client assets</td><td>~15 MB</td></tr>
     </table>
     <p>The relay never listens publicly in this layout: browsers connect to the web server's <code>/ws</code> endpoint, which copies encrypted frames to the local relay. Only 80/443 need to be reachable from the internet. If you only need CLI transfers, skip the web server and expose the relay's TCP ports directly (control port plus data ports; five TCP ports by default).</p>
 
     <h2>Hardware constraints</h2>
     <ul>
-      <li><strong>Memory:</strong> under 10 MB RSS for the two Blood processes combined. Any 1 vCPU / 256–512 MB host is far more than enough.</li>
-      <li><strong>CPU:</strong> effectively idle without a transfer; loops sleep until a socket is ready. During transfers CPU scales with throughput because the relay copies bytes.</li>
+      <li><strong>Memory:</strong> ~90 MB RSS idle for the web server (64-worker <code>/ws</code> pool, ~171 MB at 64 concurrent bridges) plus ~3 MB for the relay. Any 1 vCPU / 512 MB host is enough; 256 MB is tight under concurrent browser transfers.</li>
+      <li><strong>CPU:</strong> effectively idle without a transfer; the reactor and bridge loops block on poll or a semaphore and sleep until a socket is ready. During transfers CPU scales with throughput because the relay copies bytes.</li>
       <li><strong>Network:</strong> bandwidth is the real limit. Every byte crosses the host twice (sender → relay → receiver), all end-to-end encrypted. Nothing is decrypted, hashed or written to disk by the relay.</li>
       <li><strong>Disk:</strong> ~15 MB; no storage volume or database. Files are never persisted.</li>
       <li><strong>TLS edge:</strong> allow WebSocket upgrades, disable proxy buffering for <code>/ws</code>, and keep read timeouts long. Certificate renewal needs an ACME client (HTTP-01 on port 80, or DNS-01).</li>

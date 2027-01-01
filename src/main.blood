@@ -1,6 +1,6 @@
 namespace croc_bleed
 
-const USAGE: str = "croc-bleed 0.0.7
+const USAGE: str = "croc-bleed 0.0.8
 
 Usage:
   croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]
@@ -272,7 +272,7 @@ priv fn run_relay(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sy
     }
 }
 
-priv fn run_web(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { TransferError } {
+priv fn run_web(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { TransferError } {
     let .Some((bind_host_default, bind_port_default)) = Web.parse_authority(cfg.web_bind, 9014) else {
         fail TransferError.Usage
     }

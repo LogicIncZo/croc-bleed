@@ -22,7 +22,9 @@ one small native binary with subcommands `relay`, `web`, `send` / `recv` (`recei
 
 1. Prebuilt releases (Linux x64 / arm64, macOS arm64, Windows x64 + `SHA256SUMS.txt`):
    https://github.com/LogicIncZo/croc-bleed/releases
-2. Or build from a checkout (needs `blood` 0.0.30 + clang/lld):
+2. Or build from a checkout (needs `blood` 0.0.30 + clang/lld, plus network or a warmed
+   package cache on first build: `package.blood`/`package.lock` pin blood-web's `web.build`/
+   `web.http` git rev and Blood's `http`/`tls` packages):
    `blood build croc_bleed.main -o croc-bleed`
 3. `croc-bleed web` needs the `webdist/` directory at runtime (default `web_dist` is the relative
    path `webdist`). It is in the repo checkout; if running from elsewhere use `--dist

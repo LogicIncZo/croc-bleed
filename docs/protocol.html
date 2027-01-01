@@ -57,7 +57,7 @@
     </ol>
 
     <h2>The web bridge</h2>
-    <p>Browsers cannot open raw TCP sockets, so the official web client talks to <code>/ws</code> on the same origin. The endpoint is a dumb byte pipe: it dials the relay's control or data port and copies bytes both ways. Client-to-server WebSocket binary messages carry croc frames; server-to-client, each TCP read of up to 64 KiB becomes one binary message. <code>web.blood</code> implements this with a single Poll loop: HTTP/1.1 parsing, static files with SPA fallback, <code>/config.js</code>, <code>/healthz</code>, RFC6455 handshake/framing, ping/pong, fragmentation, port/address allowlists, and Origin checks.</p>
+    <p>Browsers cannot open raw TCP sockets, so the official web client talks to <code>/ws</code> on the same origin. The endpoint is a dumb byte pipe: it dials the relay's control or data port and copies bytes both ways. Client-to-server WebSocket binary messages carry croc frames; server-to-client, each TCP read of up to 64 KiB becomes one binary message. <code>web.blood</code> serves HTTP/static files with SPA fallback, <code>/config.js</code> and <code>/healthz</code> over blood-web's <code>web.http</code> + <code>pkg/http</code> <code>StreamApp</code>/<code>Reactor</code> transport, and runs the <code>/ws</code> bridge (RFC6455 handshake/framing, ping/pong, fragmentation, 64 KiB server→browser messages, port/address allowlists, Origin checks, keepalive-ping stripping, close codes) on a pool of raw-fd workers; the upstream relay is dialed before the 101 response.</p>
 
     <h2>Compatibility traps</h2>
     <ul>

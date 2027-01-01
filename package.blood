@@ -1,7 +1,17 @@
 Package {
     name: "croc_bleed"
-    version: "0.0.7"
+    version: "0.0.8"
     src: "src"
     entry: "croc_bleed.main"
     ffi: Ffi {}
+    deps: [
+        Dep { name: "web.build", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "85682a589838882ca34cfdb18b54f6b32c8870de", path: "pkg/web/build" }, caps: [.Fs, .Stdio] }
+        Dep { name: "web.http", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "85682a589838882ca34cfdb18b54f6b32c8870de", path: "pkg/web/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    grants: [
+        Grant { via: ["web.http", "http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["web.http", "http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
 }

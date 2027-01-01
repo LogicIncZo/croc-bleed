@@ -19,9 +19,9 @@ toolchain at runtime, and no state to back up.
 | Layer | What it is | Footprint |
 | --- | --- | --- |
 | Relay | `croc-bleed relay`, Blood, bound to `127.0.0.1:9009` + data ports `9010–9013` | ~3 MB RSS |
-| Web server | `croc-bleed web`, Blood, bound to `127.0.0.1:9014`; serves `webdist/` + `/ws` bridge | ~4.4 MB RSS |
+| Web server | `croc-bleed web`, Blood, bound to `127.0.0.1:9014`; serves `webdist/` + `/ws` bridge | ~90 MB RSS idle (64-worker `/ws` pool; ~171 MB at 64 concurrent bridges) |
 | TLS edge | a minimal reverse proxy or platform TLS terminator (HTTPS + WebSocket upgrade) | whatever you already run |
-| Disk | one ~1.3 MB binary + ~13 MB web client assets | ~15 MB |
+| Disk | one ~1.9 MB binary + ~13 MB web client assets | ~15 MB |
 
 The relay never listens on a public interface in this layout: browsers connect to the web
 server's `/ws` endpoint, which copies encrypted frames to the local relay. Only 80/443 need
@@ -31,8 +31,9 @@ default).
 
 ## Hardware constraints
 
-- **Memory:** under 10 MB of RSS for the two Blood processes combined. Any host with
-  256–512 MB of RAM is far more than enough.
+- **Memory:** ~90 MB of RSS idle for the web server (64-worker `/ws` pool, ~171 MB at 64
+  concurrent bridges) plus ~3 MB for the relay. A 1 vCPU / 512 MB host is comfortable; 256 MB
+  is tight under concurrent browser transfers.
 - **CPU:** effectively idle when no transfer is running; the loops sleep until a socket is
   ready. During transfers, CPU scales with throughput because the relay copies bytes.
 - **Network:** bandwidth is the real limit. Every byte of a transfer crosses the host twice

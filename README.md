@@ -11,6 +11,11 @@ CI/CD: `.github/workflows/ci.yml` runs `blood check`, `blood test`, `blood lint`
 Written entirely in [Blood](https://github.com/anomalyco/blood) (0.0.30): no Go, WASM,
 or C crypto dependency. All crypto is from `std.crypto` / `std.hash`, except SPAKE2
 elliptic-curve arithmetic implemented in `src/bigint.blood` + `src/ec.blood` + `src/spake2.blood`.
+It is no longer dependency-free: `package.blood` pins `web.build` and `web.http`
+from [`anomalyco/blood-web`](https://github.com/anomalyco/blood-web) at rev
+`85682a589838882ca34cfdb18b54f6b32c8870de` (no tags; experimental, Blood 0.0.30) plus Blood's
+`http` and `tls` packages, and `package.lock` pins all 15 transitive deps. Builds need network
+access (or a warmed package cache) to fetch the pinned git dep + Blood packages.
 
 > Blood's crypto is early pre-alpha and unaudited; do not use this for production transfers.
 >
@@ -36,7 +41,14 @@ elliptic-curve arithmetic implemented in `src/bigint.blood` + `src/ec.blood` + `
 - Web server (`croc-bleed web`): serves the official v11.7.5 React/Vite web client from `webdist/`,
   `/config.js`, `/healthz`, curl/wget installer negotiation (`default.txt`), SPA fallback, cache headers,
   and the `/ws` RFC6455 WebSocket-to-relay TCP bridge (port/address allowlist, Origin check, 64 KiB
-  server→browser messages, ping/pong, fragmentation, multiple concurrent sessions).
+  server→browser messages, ping/pong, fragmentation, multiple concurrent sessions). HTTP/static/
+  `/config.js`/`/healthz` now run over blood-web `web.http` + `pkg/http` (`http.StreamApp` layer,
+  `Reactor`/`SocketTransport` event loop, exact response serializer); `/ws` keeps the same
+  semantics on a 16-worker raw-fd bridge queue.
+- Site shell build (`scripts/build_site.py`): thin wrapper over `blood run
+  croc_bleed.sitebuild.main`, which uses blood-web `web.build.Site` to write the branded landing
+  (`/`), the rebranded `/app/` shell and `default.txt`; the official React/Vite SPA, engine
+  worker, Go SSH WASM/xterm, blog and brand assets stay static files (hybrid build).
 - CLI: `relay`, `send`, `receive`, `web`, `config`, `setup` with `--relay`, `--pass`, `--code`,
   `--bind`, `--port`, `--data-ports`, `--public`, `--relays`, `--ports`, `--dist`, `--relay-host`,
   `--relay-port`, `--config`, and JSON config file / env precedence.
@@ -60,11 +72,14 @@ Regenerate PNGs with `bash brand/render.sh`.
 - **Blog:** `https://send.cashlessconsumer.in/blog/` — authored in `blog/posts/*.md`, built by
   `python3 scripts/build_blog.py` into `webdist/blog/` (replaces upstream croc blog pages there;
   includes clearly labelled upstream-credit links to the original croc project and blog). Landing/`/app/` branding comes from
-  `site/index.html` + `python3 scripts/build_site.py`.
-- **Hosting footprint:** `croc-bleed relay` ~3 MB RSS, `croc-bleed web` ~4.4 MB RSS, ~15 MB disk
-  total; idle CPU negligible; bandwidth-bound; no database or object storage; files never stored.
-  Any 1 vCPU / 512 MB host with a TLS edge and a DNS A record is enough. See
-  `blog/posts/2026-12-31-hosting-croc-bleed.md` for requirements.
+  `site/index.html` + `python3 scripts/build_site.py` (a thin wrapper over the Blood
+  `croc_bleed.sitebuild.main` program, using blood-web `web.build.Site`; the official
+  React/Vite SPA, engine worker, SSH WASM and blog remain static assets).
+- **Hosting footprint:** `croc-bleed relay` ~3 MB RSS, `croc-bleed web` ~90 MB RSS idle
+  (64-worker `/ws` pool; ~171 MB with 64 concurrent bridges), ~15 MB disk total; idle CPU
+  negligible (workers block on a semaphore, reactor polls); bandwidth-bound; no database or
+  object storage; files never stored. Any 1 vCPU / 512 MB host with a TLS edge and a DNS A
+  record is enough. See `blog/posts/2026-12-31-hosting-croc-bleed.md` for requirements.
 
 ## Build and use
 
@@ -90,6 +105,12 @@ blood build croc_bleed.main -o croc-bleed
 
 `webdist/` is mirrored from the official `croc-web` v11.7.5 release by
 `python3 scripts/mirror_webdist.py` (113 files, ~12.2 MiB). `config.js` is dynamic and excluded.
+Regeneration order is `scripts/mirror_webdist.py` → `scripts/build_blog.py` →
+`scripts/build_site.py`; the last is a wrapper running `blood run croc_bleed.sitebuild.main`
+so the site shell needs the pinned blood-web dependency (already fetched by any normal build).
+
+First builds fetch the pinned `blood-web` git rev and Blood packages from `package.lock`; after
+that they work from the local package cache.
 
 Interoperates with the official CLI, e.g.:
 
@@ -174,7 +195,7 @@ symlinked into the local OpenCode skills directory on machines where it is insta
 
 ## Verified
 
-- `blood check`, `blood test` (61 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
+- `blood check`, `blood test` (74 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
   SIEC255 and P-384), `blood lint` (0 findings), `blood build`.
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
   small text, and empty file) in all three directions: official → Blood, Blood → official,
@@ -234,6 +255,14 @@ probe; they work fine against a directly reachable relay.
   yet**, no SAS confirmation, bundles, resume ranges, folders/symlinks.
 - Web server has no stored-transfer (`--store-dir`) backend: `/config.js` reports `store.enabled=false`.
   Direct browser↔CLI and browser↔browser transfers work against the official dist.
+- Web HTTP parser is blood-web `pkg/http`: parser limits are its defaults (8 KiB head, 32
+  headers, 1 MiB body; the old server allowed 64 KiB) and encoded-slash traversal targets
+  (`%2f`) get a 400 before routing (still rejected; old server returned 404). Malformed
+  request heads, `OPTIONS *` and HTTP/1.0 upgrade attempts receive `pkg/http` 426 responses;
+  unknown methods get the parser's 501 instead of the old 405, and `Expect: 100-continue` is
+  not answered. `/ws` admits at most 64 concurrent sessions (overflow returns `503` with
+  `websocket capacity exhausted` before dialing), resolves relay hosts at startup with a 2 s
+  bounded non-blocking upstream dial, and sweeps stale pending upstreams after 5 s.
 - The web client assets are read from `webdist/` at runtime, not embedded in the binary.
 - Advertises no extra `pake.Features`, so official v11.7.5 peers downgrade to this subset.
   Official peers forced to `--pake pq` or `--confirm` cannot interoperate.

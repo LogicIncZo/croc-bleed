@@ -20,21 +20,6 @@ pub struct WebOptions {
 @derive(Copy)
 pub struct Web {}
 
-/// One HTTP header, with the name lower-cased.
-pub struct HttpHeader {
-    pub name: str
-    pub value: str
-}
-
-/// A parsed HTTP/1.x request head.
-pub struct HttpRequest {
-    pub method: str
-    pub target: str
-    pub path: str
-    pub query: str
-    pub headers: Vec<HttpHeader>
-}
-
 /// One `key=value` query pair, percent-decoded.
 pub struct QueryPair {
     pub key: str
@@ -61,15 +46,14 @@ pub enum WsParse {
     Bad { code: u16 },
 }
 
-const WEB_LISTENER_BASE: u64 = 9223372036854775808
-const WEB_UPSTREAM_BASE: u64 = 4611686018427387904
-const ST_HTTP: u8 = 0
-const ST_WS: u8 = 1
-const ST_CLOSING: u8 = 2
-
 const WS_MAX_PAYLOAD: u64 = 64 * 1024 * 1024 + 64
-const WS_HEADER_MAX: u64 = 64 * 1024
 const WS_PING_NS: u64 = 25 * 1000000000
+/// Maximum admitted `/ws` sessions (pending upgrades + queued/running bridges).
+const WS_MAX_SESSIONS: u64 = 64
+/// Stale pending-upstream entries (detach never delivered) are swept after 5 s.
+const WS_PENDING_TTL_NS: u64 = 5 * 1000000000
+/// Bounded non-blocking upstream dial deadline.
+const WS_DIAL_TIMEOUT_NS: u64 = 2 * 1000000000
 
 @derive(Eq, Copy)
 priv enum WebStep {
@@ -77,38 +61,6 @@ priv enum WebStep {
     Blocked,
     Ended,
     Failed,
-}
-
-priv struct WebConn {
-    state: u8,
-    inbuf: std.bytes.Bytes,
-    outbox: std.bytes.Bytes,
-    up_out: std.bytes.Bytes,
-    up_in: std.bytes.Bytes,
-    upstream_fd: i32,
-    next_ping: u64,
-    ping_counter: u64,
-    ws_frag: u8,
-}
-
-priv fn WebConn.new() -> WebConn {
-    WebConn {
-        state: ST_HTTP,
-        inbuf: std.bytes.Bytes.with_capacity(4096),
-        outbox: std.bytes.Bytes.with_capacity(4096),
-        up_out: std.bytes.Bytes.with_capacity(4096),
-        up_in: std.bytes.Bytes.with_capacity(16384),
-        upstream_fd: -1,
-        next_ping: 0,
-        ping_counter: 0,
-        ws_frag: 0,
-    }
-}
-
-priv struct WebServer {
-    opts: WebOptions,
-    sessions: Map<i32, WebConn>,
-    upstream_owner: Map<i32, i32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -352,20 +304,14 @@ pub fn Web.static_missing_is_spa(rel: str, is_directory: bool) -> bool {
 /// Content-Type by file extension.
 pub fn Web.content_type_for(path: str) -> str {
     let ext = extension_of(path)
-    if ext == "html" || ext == "htm" {
+    // Types shared with blood-web's MIME table delegate to it; the remaining
+    // mappings keep croc-bleed's exact response Content-Type policy.
+    if ext == "html" || ext == "js" || ext == "mjs" || ext == "css" || ext == "wasm"
+        || ext == "png" || ext == "svg" || ext == "ico" || ext == "woff2" {
+        return web.http.mime_for(std.text.lower(path))
+    }
+    if ext == "htm" {
         return "text/html; charset=utf-8"
-    }
-    if ext == "js" || ext == "mjs" {
-        return "text/javascript; charset=utf-8"
-    }
-    if ext == "css" {
-        return "text/css; charset=utf-8"
-    }
-    if ext == "wasm" {
-        return "application/wasm"
-    }
-    if ext == "png" {
-        return "image/png"
     }
     if ext == "jpg" || ext == "jpeg" {
         return "image/jpeg"
@@ -379,12 +325,6 @@ pub fn Web.content_type_for(path: str) -> str {
     if ext == "avif" {
         return "image/avif"
     }
-    if ext == "svg" {
-        return "image/svg+xml"
-    }
-    if ext == "ico" {
-        return "image/x-icon"
-    }
     if ext == "txt" {
         return "text/plain; charset=utf-8"
     }
@@ -397,9 +337,6 @@ pub fn Web.content_type_for(path: str) -> str {
     if ext == "webmanifest" {
         return "application/manifest+json"
     }
-    if ext == "woff2" {
-        return "font/woff2"
-    }
     if ext == "woff" {
         return "font/woff"
     }
@@ -410,67 +347,6 @@ pub fn Web.content_type_for(path: str) -> str {
         return "font/otf"
     }
     "application/octet-stream"
-}
-
-/// Parse an HTTP request head (without the terminating blank line).
-pub fn Web.parse_head(text: str) -> Option<HttpRequest> {
-    let lines = text.split("\r\n")
-    if lines.len() == 0 {
-        return .None
-    }
-    let parts = lines[0].split(" ")
-    if parts.len() < 3 {
-        return .None
-    }
-    let method = parts[0].clone()
-    let target = parts[1].clone()
-    let version = parts[2]
-    if version != "HTTP/1.1" && version != "HTTP/1.0" {
-        return .None
-    }
-    let qpos_opt: Option<u64> = try {
-        Option.Some(target.find("?")?)
-    } catch {
-        NotFound { .. } => .None,
-    }
-    let path = if qpos_opt is .Some(pos) {
-        target[0..pos].clone()
-    } else {
-        target.clone()
-    }
-    let query = if qpos_opt is .Some(pos) {
-        target[pos + 1..target.len()].clone()
-    } else {
-        ""
-    }
-    let headers: Vec<HttpHeader> = Vec.new()
-    for i in 1..lines.len() {
-        let line = lines[i]
-        if line.len() == 0 {
-            continue
-        }
-        let colon_opt: Option<u64> = try {
-            Option.Some(line.find(":")?)
-        } catch {
-            NotFound { .. } => .None,
-        }
-        let .Some(colon) = colon_opt else {
-            return .None
-        }
-        let name = std.text.lower(std.text.trim(line[0..colon]))
-        let value = std.text.trim(line[colon + 1..line.len()]).clone()
-        headers.push(HttpHeader { name: name, value: value })
-    }
-    .Some(HttpRequest { method: method, target: target, path: path, query: query, headers: headers })
-}
-
-priv fn req_header(headers: [HttpHeader], name: str) -> Option<str> {
-    for i in 0..headers.len() {
-        if headers[i].name == name {
-            return .Some(headers[i].value.clone())
-        }
-    }
-    .None
 }
 
 /// Parse a raw query string into percent-decoded key/value pairs.
@@ -807,25 +683,138 @@ priv fn resolve_host_opt(host: str, port: u16) -> Option<std.sys.SocketAddr> nee
     parsed
 }
 
-priv fn dial_upstream(host: str, port: u16) -> Option<i32> needs { std.sys.Net, std.sys.Dns } {
-    let addr_opt = resolve_host_opt(host, port)
-    let .Some(addr) = addr_opt else {
-        return .None
+/// Resolve every allowlisted relay host once at startup so `/ws` dialing never blocks the
+/// HTTP reactor on DNS. Entries that fail to resolve are absent and fail closed with 502.
+priv fn resolve_relay_addrs(opts: WebOptions) -> Map<str, std.sys.SocketAddr> needs { std.sys.Dns } {
+    let out: Map<str, std.sys.SocketAddr> = Map.new()
+    for i in 0..opts.relays.len() {
+        match Web.parse_authority(opts.relays[i], opts.relay_port) {
+            .Some(pair) => {
+                let host = pair.0
+                let port = pair.1
+                if out.lookup(host) is .None {
+                    match resolve_host_opt(host, port) {
+                        .Some(addr) => out.insert(host, addr),
+                        .None => {},
+                    }
+                }
+            },
+            .None => {},
+        }
     }
-    let fd = std.sys.Net.connect(addr, .None) catch {
-        std.sys.IoError { kind: _, path: _ } => return .None,
+    if out.lookup(opts.relay_host) is .None {
+        match resolve_host_opt(opts.relay_host, opts.relay_port) {
+            .Some(addr) => out.insert(opts.relay_host.clone(), addr),
+            .None => {},
+        }
     }
-    let ok = try {
-        std.sys.Net.set_nonblocking(fd, true)?
-        true
+    out
+}
+
+/// Non-blocking TCP dial bounded by `timeout_ns`: `connect_start` + poll for writability +
+/// `connect_finish`. Worst-case reactor stall is the deadline (2 s for `/ws`).
+priv fn dial_upstream_addr(addr: std.sys.SocketAddr, timeout_ns: u64)
+    -> Option<i32> needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let start_opt: Option<std.os.TcpConnectStart> = try {
+        Option.Some(std.sys.Net.connect_start(addr)?)
     } catch {
-        std.sys.IoError { kind: _, path: _ } => false,
+        std.sys.IoError { kind: _, path: _ } => .None,
     }
-    if !ok {
-        std.sys.Net.close_quiet(move fd)
+    let .Some(start) = start_opt else {
         return .None
     }
-    .Some(std.os.into_raw(move fd))
+    match start {
+        .Connected { fd } => {
+            let ok = try {
+                std.sys.Net.set_nonblocking(fd, true)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !ok {
+                std.sys.Net.close_quiet(move fd)
+                return .None
+            }
+            .Some(std.os.into_raw(move fd))
+        },
+        .InProgress { fd } => {
+            let raw = std.os.into_raw(move fd)
+            let poll_opt: Option<std.sys.Poller> = try {
+                Option.Some(std.sys.Poll.open()?)
+            } catch {
+                std.sys.IoError { .. } => .None,
+            }
+            let poll = match poll_opt {
+                .Some(p) => p,
+                .None => {
+                    web_close_fd(raw)
+                    return .None
+                },
+            }
+            let reg_ok: bool = try {
+                std.sys.Poll.register(mut poll, raw, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !reg_ok {
+                std.sys.Poll.close(mut poll) ?? ()
+                web_close_fd(raw)
+                return .None
+            }
+            let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+            let deadline = std.sys.Clock.now() + timeout_ns
+            let ready_now: bool = false
+            loop {
+                let now = std.sys.Clock.now()
+                if now >= deadline {
+                    break
+                }
+                ready.clear()
+                let wait_ok: bool = try {
+                    let _ = std.sys.Poll.wait(mut poll, mut ready, Option.Some(deadline - now))?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                if !wait_ok {
+                    break
+                }
+                if ready.len() > 0 {
+                    ready_now = true
+                    break
+                }
+            }
+            std.sys.Poll.close(mut poll) ?? ()
+            if !ready_now {
+                web_close_fd(raw)
+                return .None
+            }
+            let f = std.os.from_raw(raw)
+            let fin_ok: bool = try {
+                std.sys.Net.connect_finish(f)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !fin_ok {
+                std.sys.Net.close_quiet(move f)
+                return .None
+            }
+            let nb_ok: bool = try {
+                std.sys.Net.set_nonblocking(f, true)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !nb_ok {
+                std.sys.Net.close_quiet(move f)
+                return .None
+            }
+            let out_raw = std.os.into_raw(move f)
+            .Some(out_raw)
+        },
+    }
 }
 
 priv fn web_step_of(err: std.sys.IoError) -> WebStep {
@@ -841,8 +830,10 @@ priv fn web_step_of(err: std.sys.IoError) -> WebStep {
 }
 
 priv fn web_close_fd(raw: i32) needs { std.os.Libc, std.sys.Net } {
-    let f = std.os.from_raw(raw)
-    std.sys.Net.close_quiet(move f)
+    if raw >= 0 {
+        let f = std.os.from_raw(raw)
+        std.sys.Net.close_quiet(move f)
+    }
 }
 
 priv fn web_fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> WebStep needs { std.os.Libc, std.sys.Net } {
@@ -895,58 +886,12 @@ priv fn flush_bytes(fd: i32, mut buf: std.bytes.Bytes) -> bool needs { std.os.Li
     }
 }
 
-priv fn web_watch_token(
-    mut poll: std.sys.Poller,
-    fd: i32,
-    raw: u64,
-    interest: std.sys.Interest,
-) -> bool needs { std.sys.Poll } {
-    let token = std.sys.Token { raw: raw }
+priv fn poll_modify(mut poll: std.sys.Poller, fd: i32, token_raw: u64, interest: std.sys.Interest) -> bool needs { std.sys.Poll } {
     try {
-        std.sys.Poll.modify(mut poll, fd, token, interest)?
+        std.sys.Poll.modify(mut poll, fd, std.sys.Token { raw: token_raw }, interest)?
         true
     } catch {
-        std.sys.IoError { kind: _, path: _ } => {
-            try {
-                std.sys.Poll.register(mut poll, fd, token, interest)?
-                true
-            } catch {
-                std.sys.IoError { kind: _, path: _ } => false,
-            }
-        },
-    }
-}
-
-priv fn web_poll_unwatch(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Poll } {
-    std.sys.Poll.deregister(mut poll, fd) ?? ()
-}
-
-priv fn apply_client_watch(mut poll: std.sys.Poller, fd: i32, state: u8, has_out: bool) needs { std.sys.Poll } {
-    if state == ST_CLOSING {
-        if has_out {
-            let _ = web_watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Writable))
-        } else {
-            web_poll_unwatch(mut poll, fd)
-        }
-    } else if has_out {
-        let both = std.sys.Interest.of(.Readable).with(.Writable)
-        let _ = web_watch_token(mut poll, fd, fd.to_u64() + 1, both)
-    } else {
-        let _ = web_watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable))
-    }
-}
-
-priv fn web_upstream_token(fd: i32) -> u64 {
-    WEB_UPSTREAM_BASE + fd.to_u64() + 1
-}
-
-priv fn apply_upstream_watch(mut poll: std.sys.Poller, fd: i32, has_out: bool) needs { std.sys.Poll } {
-    let raw = web_upstream_token(fd)
-    if has_out {
-        let both = std.sys.Interest.of(.Readable).with(.Writable)
-        let _ = web_watch_token(mut poll, fd, raw, both)
-    } else {
-        let _ = web_watch_token(mut poll, fd, raw, std.sys.Interest.of(.Readable))
+        std.sys.IoError { kind: _, path: _ } => false,
     }
 }
 
@@ -955,7 +900,7 @@ priv fn apply_upstream_watch(mut poll: std.sys.Poller, fd: i32, has_out: bool) n
 // ---------------------------------------------------------------------------
 
 priv fn queue_http(
-    mut c: WebConn,
+    mut tx: std.bytes.Bytes,
     status: u16,
     reason: str,
     body: [u8],
@@ -963,39 +908,38 @@ priv fn queue_http(
     extra: [str],
     head_only: bool,
 ) {
-    c.outbox.push_str("HTTP/1.1 ")
-    c.outbox.push_u64(status.to_u64())
-    c.outbox.push_str(" ")
-    c.outbox.push_str(reason)
-    c.outbox.push_str("\r\n")
-    c.outbox.push_str("Connection: close\r\n")
-    c.outbox.push_str("Content-Length: ")
-    c.outbox.push_u64(body.len())
-    c.outbox.push_str("\r\n")
+    tx.push_str("HTTP/1.1 ")
+    tx.push_u64(status.to_u64())
+    tx.push_str(" ")
+    tx.push_str(reason)
+    tx.push_str("\r\n")
+    tx.push_str("Connection: close\r\n")
+    tx.push_str("Content-Length: ")
+    tx.push_u64(body.len())
+    tx.push_str("\r\n")
     if content_type is .Some(ct) {
-        c.outbox.push_str("Content-Type: ")
-        c.outbox.push_str(ct)
-        c.outbox.push_str("\r\n")
+        tx.push_str("Content-Type: ")
+        tx.push_str(ct)
+        tx.push_str("\r\n")
     }
     for i in 0..extra.len() {
-        c.outbox.push_str(extra[i])
-        c.outbox.push_str("\r\n")
+        tx.push_str(extra[i])
+        tx.push_str("\r\n")
     }
-    c.outbox.push_str("\r\n")
+    tx.push_str("\r\n")
     if !head_only {
-        c.outbox.push_bytes(body)
+        tx.push_bytes(body)
     }
 }
 
-priv fn queue_simple(mut c: WebConn, status: u16, reason: str, body: [u8]) {
+priv fn queue_simple(mut tx: std.bytes.Bytes, status: u16, reason: str, body: [u8]) {
     let extra: Vec<str> = Vec.new()
     extra.push("X-Content-Type-Options: nosniff")
-    queue_http(mut c, status, reason, body, .Some("text/plain; charset=utf-8"), extra, false)
-    c.state = ST_CLOSING
+    queue_http(mut tx, status, reason, body, .Some("text/plain; charset=utf-8"), extra, false)
 }
 
 priv fn serve_static_file(
-    mut c: WebConn,
+    mut tx: std.bytes.Bytes,
     rel: str,
     data: [u8],
     is_root: bool,
@@ -1013,43 +957,43 @@ priv fn serve_static_file(
         extra.push("Vary: User-Agent")
     }
     let ct = Web.content_type_for(rel)
-    queue_http(mut c, 200u16, "OK", data, .Some(ct), extra, is_head)
+    queue_http(mut tx, 200u16, "OK", data, .Some(ct), extra, is_head)
 }
 
-priv fn serve_index(mut c: WebConn, dist: str, is_root: bool, is_head: bool) needs { std.sys.Fs } {
+priv fn serve_index(mut tx: std.bytes.Bytes, dist: str, is_root: bool, is_head: bool) needs { std.sys.Fs } {
     let idx_opt = read_file(std.path.join(dist, "index.html"))
     match idx_opt {
-        .Some(data) => serve_static_file(mut c, "index.html", data, is_root, is_head),
-        .None => queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n"),
+        .Some(data) => serve_static_file(mut tx, "index.html", data, is_root, is_head),
+        .None => queue_simple(mut tx, 404u16, "Not Found", b"404 page not found\n"),
     }
 }
 
-priv fn serve_shell_page(mut c: WebConn, dist: str, is_head: bool) needs { std.sys.Fs } {
+priv fn serve_shell_page(mut tx: std.bytes.Bytes, dist: str, is_head: bool) needs { std.sys.Fs } {
     let idx_opt = read_file(std.path.join(dist, "index.html"))
     match idx_opt {
         .Some(data) => {
             let extra: Vec<str> = Vec.new()
             extra.push("Cache-Control: no-store")
             extra.push("Referrer-Policy: no-referrer")
-            queue_http(mut c, 200u16, "OK", data, .Some("text/html; charset=utf-8"), extra, is_head)
+            queue_http(mut tx, 200u16, "OK", data, .Some("text/html; charset=utf-8"), extra, is_head)
         },
-        .None => queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n"),
+        .None => queue_simple(mut tx, 404u16, "Not Found", b"404 page not found\n"),
     }
 }
 
-priv fn handle_static(mut c: WebConn, req: HttpRequest, opts: WebOptions) needs { std.sys.Fs } {
-    let is_head = req.method == "HEAD"
-    if req.method != "GET" && !is_head {
-        queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
+priv fn handle_static(
+    mut tx: std.bytes.Bytes,
+    path: str,
+    req: http.Request,
+    opts: WebOptions,
+    is_head: bool,
+) needs { std.sys.Fs } {
+    if path == "/s" || path.starts_with("/s/") {
+        serve_shell_page(mut tx, opts.dist, is_head)
         return
     }
-    if req.path == "/s" || req.path.starts_with("/s/") {
-        serve_shell_page(mut c, opts.dist, is_head)
-        c.state = ST_CLOSING
-        return
-    }
-    if req.path == "/" {
-        let ua_opt = req_header(req.headers, "user-agent")
+    if path == "/" {
+        let ua_opt = req.header("User-Agent")
         if ua_opt is .Some(ua_raw) {
             let ua = std.text.lower(std.text.trim(ua_raw))
             if ua.starts_with("curl/") || ua.starts_with("wget/") {
@@ -1059,24 +1003,22 @@ priv fn handle_static(mut c: WebConn, req: HttpRequest, opts: WebOptions) needs 
                     extra.push("Cache-Control: no-store")
                     extra.push("X-Content-Type-Options: nosniff")
                     extra.push("Vary: User-Agent")
-                    queue_http(mut c, 200u16, "OK", def_body, .Some("text/plain; charset=utf-8"), extra, is_head)
-                    c.state = ST_CLOSING
+                    queue_http(mut tx, 200u16, "OK", def_body, .Some("text/plain; charset=utf-8"), extra, is_head)
                     return
                 }
             }
         }
     }
-    let rel_opt = Web.static_rel_path(req.path)
+    let rel_opt = Web.static_rel_path(path)
     let .Some(rel) = rel_opt else {
-        queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n")
+        queue_simple(mut tx, 404u16, "Not Found", b"404 page not found\n")
         return
     }
     if rel.len() > 0 {
         let full = std.path.join(opts.dist, rel)
         let data_opt = read_file(full)
         if data_opt is .Some(data) {
-            serve_static_file(mut c, rel, data, req.path == "/", is_head)
-            c.state = ST_CLOSING
+            serve_static_file(mut tx, rel, data, path == "/", is_head)
             return
         }
         let dir = is_directory(full)
@@ -1088,37 +1030,166 @@ priv fn handle_static(mut c: WebConn, req: HttpRequest, opts: WebOptions) needs 
                 let idx_rel: str = std.text.with_capacity(rel.len() + 12)
                 idx_rel.push(rel)
                 idx_rel.push("/index.html")
-                serve_static_file(mut c, idx_rel, idx_data, false, is_head)
-                c.state = ST_CLOSING
+                serve_static_file(mut tx, idx_rel, idx_data, false, is_head)
                 return
             }
         }
         if Web.static_missing_is_spa(rel, dir) {
-            serve_index(mut c, opts.dist, req.path == "/", is_head)
+            serve_index(mut tx, opts.dist, path == "/", is_head)
         } else {
-            queue_simple(mut c, 404u16, "Not Found", b"404 page not found\n")
+            queue_simple(mut tx, 404u16, "Not Found", b"404 page not found\n")
         }
     } else {
-        serve_index(mut c, opts.dist, req.path == "/", is_head)
+        serve_index(mut tx, opts.dist, path == "/", is_head)
     }
-    c.state = ST_CLOSING
 }
 
 // ---------------------------------------------------------------------------
-// HTTP routing and /ws upgrade
+// WebSocket bridge
 // ---------------------------------------------------------------------------
 
-priv fn find_header_end(buf: std.bytes.Bytes) -> Option<u64> {
-    if buf.len() < 4 {
-        return .None
+/// One upgraded client connection and its dialed upstream, handed to a worker.
+pub struct WsJob {
+    pub client_raw: i32
+    pub buffered: std.bytes.Bytes
+    pub upstream_raw: i32
+}
+
+/// A dialed upstream waiting for its `101` detach to complete. `since_ns` drives the stale sweep.
+@derive(Copy)
+pub struct PendingUp {
+    pub fd: i32
+    pub since_ns: u64
+}
+
+/// Queue shared by the HTTP handler and the pool of WebSocket bridge workers.
+pub struct WsQueue {
+    pub jobs: Vec<WsJob>
+    pub pending: Map<u64, PendingUp>
+    /// Reserved admission slots: pending upgrades + queued jobs + running bridges.
+    pub admitted: u64
+    pub closed: bool
+    pub addrs: Map<str, std.sys.SocketAddr>
+}
+
+pub fn WsQueue.new() -> WsQueue {
+    WsQueue {
+        jobs: Vec.new(),
+        pending: Map.new(),
+        admitted: 0,
+        closed: false,
+        addrs: Map.new(),
     }
-    let limit = buf.len() - 3
-    for i in 0..limit {
-        if buf.byte(i) == 13u8 && buf.byte(i + 1) == 10u8 && buf.byte(i + 2) == 13u8 && buf.byte(i + 3) == 10u8 {
-            return .Some(i)
+}
+
+priv fn queue_reserve(queue: Shared<Mutex<WsQueue>>) -> bool {
+    queue.with_mutex { s =>
+        if s.closed || s.admitted >= WS_MAX_SESSIONS {
+            false
+        } else {
+            s.admitted += 1
+            true
         }
     }
-    .None
+}
+
+priv fn queue_release(queue: Shared<Mutex<WsQueue>>) {
+    queue.with_mutex { s =>
+        if s.admitted > 0 {
+            s.admitted -= 1
+        }
+    }
+}
+
+priv fn queue_admitted(queue: Shared<Mutex<WsQueue>>) -> u64 {
+    queue.with_mutex { s => s.admitted }
+}
+
+/// Remove stale pending upstream entries and release their admission slots. Returns the fds
+/// that the caller must close. `ttl_ns = 0` drains every pending entry (shutdown sweep).
+priv fn queue_sweep_stale(queue: Shared<Mutex<WsQueue>>, now_ns: u64, ttl_ns: u64) -> Vec<i32> {
+    queue.with_mutex { s =>
+        let fds: Vec<i32> = Vec.new()
+        let keys: Vec<u64> = Vec.new()
+        for key in s.pending.keys_view() {
+            keys.push(key)
+        }
+        for i in 0..keys.len() {
+            let key = keys[i]
+            match s.pending.lookup(key) {
+                .Some(p) => {
+                    if now_ns >= p.since_ns && now_ns - p.since_ns >= ttl_ns {
+                        let _ = s.pending.remove(key)
+                        if s.admitted > 0 {
+                            s.admitted -= 1
+                        }
+                        fds.push(p.fd)
+                    }
+                },
+                .None => {},
+            }
+        }
+        fds
+    }
+}
+
+priv fn sweep_pending(queue: Shared<Mutex<WsQueue>>, now_ns: u64, ttl_ns: u64)
+    needs { std.os.Libc, std.sys.Net } {
+    let stale = queue_sweep_stale(queue, now_ns, ttl_ns)
+    for i in 0..stale.len() {
+        web_close_fd(stale[i])
+    }
+}
+
+/// Close an upstream whose detach failed and release its reserved slot.
+priv fn detach_abort_upstream(queue: Shared<Mutex<WsQueue>>, up_opt: Option<i32>)
+    needs { std.os.Libc, std.sys.Net } {
+    match up_opt {
+        .Some(up_raw) => {
+            web_close_fd(up_raw)
+            queue_release(queue)
+        },
+        .None => {},
+    }
+}
+
+priv fn sem_post(wake: Shared<std.sync.Semaphore>, permits: u64) {
+    let _ = std.sync.Shared.with<std.sync.Semaphore, ()>(wake, |sem: std.sync.Semaphore| {
+        std.sync.Semaphore.release(sem, permits)
+    })
+}
+
+/// `pkg/http` streaming service layer carrying the croc-bleed web site policy and /ws bridge.
+priv layer WebStreamSite(
+    opts: WebOptions,
+    queue: Shared<Mutex<WsQueue>>,
+    wake: Shared<std.sync.Semaphore>,
+): http.StreamApp needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        // Routing policy is handled in `handle`; this catch-all satisfies the pkg/http
+        // router contract without changing method or traversal semantics.
+        b.add(.Get, "/*rest", 1u32)?
+    }
+
+    fn check_head(_req: http.Request) -> http.HeadVerdict {
+        http.HeadVerdict.Proceed
+    }
+
+    fn handle(
+        id: http.ConnId,
+        mut req: http.Request,
+        _date: [u8],
+        close: bool,
+        mut tx: std.bytes.Bytes,
+    ) -> http.StreamAction {
+        handle_request(id, mut req, close, mut tx, opts, queue)
+    }
+
+    fn on_stream_close(_id: http.ConnId, _reason: http.StreamCloseReason) {}
+
+    fn on_upgrade_detach(move detached: http.DetachedConn) {
+        detach_upgrade(move detached, queue, wake)
+    }
 }
 
 priv fn close_payload(code: u16) -> Vec<u8> {
@@ -1127,76 +1198,494 @@ priv fn close_payload(code: u16) -> Vec<u8> {
     b.into_vec()
 }
 
-priv fn drop_upstream(mut s: WebServer, mut poll: std.sys.Poller, up: i32) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    if up >= 0 {
-        let _ = s.upstream_owner.remove(up)
-        web_poll_unwatch(mut poll, up)
-        web_close_fd(up)
-    }
-}
-
-priv fn start_close(mut s: WebServer, mut poll: std.sys.Poller, mut c: WebConn, code: u16) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    if c.state != ST_CLOSING {
-        if c.state == ST_WS {
-            let payload = close_payload(code)
-            let frame = Web.ws_encode(8u8, payload, true)
-            c.outbox.push_bytes(frame)
+/// Emit buffered upstream bytes as WS messages, one per complete croc frame.
+/// Frames larger than 64 KiB ride as fragmented WS messages; browsers
+/// reassemble fragments transparently.
+priv fn drain_upstream_frames(mut outbox: std.bytes.Bytes, mut up_in: std.bytes.Bytes) {
+    loop {
+        if up_in.len() < 8 {
+            return
         }
-        c.state = ST_CLOSING
-        c.up_out.clear()
-    }
-    if c.upstream_fd >= 0 {
-        drop_upstream(mut s, mut poll, c.upstream_fd)
-        c.upstream_fd = -1
+        if up_in.byte(0) != 99u8 || up_in.byte(1) != 114u8 || up_in.byte(2) != 111u8 || up_in.byte(3) != 99u8 {
+            // Not croc framing: forward the whole buffer raw as a defensive fallback.
+            push_ws_message(mut outbox, up_in.view_of())
+            up_in.clear()
+            return
+        }
+        let len: u64 = std.bytes.load_u32_le(up_in.view_range(0, 8), 4).to_u64()
+        if up_in.len() < 8 + len {
+            return
+        }
+        // The relay sends single-byte keepalive pings to a waiting peer. The SPA
+        // cannot decode them (they are not encrypted app messages) and its control
+        // reader dies on the first one — drop them here, like the official gateway.
+        if len == 1 && up_in.byte(8) == 1u8 {
+            up_in.consume(9)
+            continue
+        }
+        push_ws_message(mut outbox, up_in.view_range(0, 8 + len))
+        up_in.consume(8 + len)
     }
 }
 
-priv fn finalize_client(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    if c.upstream_fd >= 0 {
-        drop_upstream(mut s, mut poll, c.upstream_fd)
-        c.upstream_fd = -1
+/// Push bytes as one WS binary message, fragmenting at 64 KiB payload boundaries.
+priv fn push_ws_message(mut outbox: std.bytes.Bytes, bytes: [u8]) {
+    let total: u64 = bytes.len()
+    if total <= 65536 {
+        let frame = Web.ws_encode(2u8, bytes, true)
+        outbox.push_bytes(frame)
+        return
     }
-    web_poll_unwatch(mut poll, fd)
-    web_close_fd(fd)
+    outbox.push_bytes(Web.ws_encode(2u8, bytes[0..65536], false))
+    let at: u64 = 65536
+    while at < total {
+        let end: u64 = if at + 65536 < total { at + 65536 } else { total }
+        outbox.push_bytes(Web.ws_encode(0u8, bytes[at..end], end == total))
+        at = end
+    }
+}
+
+/// Parse complete client frames; forward binary payloads to `up_out`, answer pings,
+/// and return the close code when the session must end.
+priv fn bridge_handle_frames(
+    mut inbuf: std.bytes.Bytes,
+    mut outbox: std.bytes.Bytes,
+    mut up_out: std.bytes.Bytes,
+    mut ws_frag: u8,
+) -> Option<u16> {
+    let count: u64 = 0
+    while count < 256 {
+        count += 1
+        match Web.ws_parse(mut inbuf, WS_MAX_PAYLOAD) {
+            .More => return .None,
+            .Bad { code } => return .Some(code),
+            .Frame(frame) => {
+                let opcode = frame.opcode
+                let fin = frame.fin
+                let payload = frame.payload
+                if opcode == 0u8 {
+                    if ws_frag != 2u8 {
+                        return .Some(1002u16)
+                    }
+                    if up_out.len() + payload.len() > WS_MAX_PAYLOAD {
+                        return .Some(1009u16)
+                    }
+                    up_out.push_bytes(payload)
+                    if fin {
+                        ws_frag = 0u8
+                    }
+                } else if opcode == 1u8 {
+                    return .Some(1003u16)
+                } else if opcode == 2u8 {
+                    if ws_frag != 0u8 {
+                        return .Some(1002u16)
+                    }
+                    if up_out.len() + payload.len() > WS_MAX_PAYLOAD {
+                        return .Some(1009u16)
+                    }
+                    if !fin {
+                        ws_frag = 2u8
+                    }
+                    up_out.push_bytes(payload)
+                } else if opcode == 8u8 {
+                    return .Some(1000u16)
+                } else if opcode == 9u8 {
+                    let pong = Web.ws_encode(10u8, payload, true)
+                    outbox.push_bytes(pong)
+                } else if opcode == 10u8 {
+                    // pong: ignored
+                } else {
+                    return .Some(1002u16)
+                }
+            },
+        }
+    }
+    .None
+}
+
+priv fn bridge_start_close(
+    mut outbox: std.bytes.Bytes,
+    mut up_out: std.bytes.Bytes,
+    mut up_raw: i32,
+    mut closing: bool,
+    code: u16,
+) needs { std.os.Libc, std.sys.Net } {
+    if closing {
+        return
+    }
+    let payload = close_payload(code)
+    let frame = Web.ws_encode(8u8, payload, true)
+    outbox.push_bytes(frame)
+    closing = true
+    up_out.clear()
+    if up_raw >= 0 {
+        web_close_fd(up_raw)
+        up_raw = -1
+    }
+}
+
+priv fn bridge_job(move job: WsJob, queue: Shared<Mutex<WsQueue>>)
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let client_raw = job.client_raw
+    let up_raw = job.upstream_raw
+    let inbuf = std.bytes.Bytes.with_capacity(65536)
+    if job.buffered.len() > 0 {
+        inbuf.push_bytes(job.buffered.view_of())
+    }
+    let outbox = std.bytes.Bytes.with_capacity(65536)
+    let up_out = std.bytes.Bytes.with_capacity(65536)
+    let up_in = std.bytes.Bytes.with_capacity(65536)
+    let tmp = std.bytes.Bytes.with_capacity(65536)
+    let ws_frag: u8 = 0u8
+    let closing: bool = false
+    let hard_close: bool = false
+    let next_ping: u64 = std.sys.Clock.now() + WS_PING_NS
+    let ping_counter: u64 = 0
+
+    let poll_opt: Option<std.sys.Poller> = try {
+        Option.Some(std.sys.Poll.open()?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let poll = match poll_opt {
+        .Some(p) => p,
+        .None => {
+            web_close_fd(client_raw)
+            web_close_fd(up_raw)
+            return
+        },
+    }
+
+    let reg_ok: bool = try {
+        std.sys.Poll.register(mut poll, client_raw, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        std.sys.Poll.register(mut poll, up_raw, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !reg_ok {
+        std.sys.Poll.close(mut poll) ?? ()
+        web_close_fd(client_raw)
+        web_close_fd(up_raw)
+        return
+    }
+
+    // Process any WebSocket frames that arrived with the upgrade request.
+    match bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) {
+        .Some(code) => bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, code),
+        .None => {},
+    }
+
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    while true {
+        let stopped: bool = queue.with_mutex { s => s.closed }
+        if stopped {
+            hard_close = true
+            break
+        }
+        if hard_close {
+            break
+        }
+        if outbox.len() > 0 {
+            if !flush_bytes(client_raw, mut outbox) {
+                hard_close = true
+                break
+            }
+        }
+        if closing {
+            if outbox.len() == 0 {
+                break
+            }
+        } else {
+            if up_out.len() > 0 && up_raw >= 0 {
+                let flushed = flush_bytes(up_raw, mut up_out)
+                if !flushed {
+                    bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, 1000u16)
+                    continue
+                }
+            }
+            let now = std.sys.Clock.now()
+            if now >= next_ping {
+                let payload = std.bytes.Bytes.with_capacity(8)
+                payload.push_u64_be(ping_counter)
+                ping_counter += 1
+                next_ping = now + WS_PING_NS
+                let frame = Web.ws_encode(9u8, payload.view_of(), true)
+                outbox.push_bytes(frame)
+                continue
+            }
+        }
+
+        let c_interest = if outbox.len() > 0 {
+            std.sys.Interest.of(.Readable).with(.Writable)
+        } else {
+            std.sys.Interest.of(.Readable)
+        }
+        let mod_ok = poll_modify(mut poll, client_raw, 1, c_interest)
+        if mod_ok && up_raw >= 0 && !closing {
+            let u_interest = if up_out.len() > 0 {
+                std.sys.Interest.of(.Readable).with(.Writable)
+            } else {
+                std.sys.Interest.of(.Readable)
+            }
+            mod_ok = poll_modify(mut poll, up_raw, 2, u_interest)
+        }
+        if !mod_ok {
+            hard_close = true
+            break
+        }
+
+        ready.clear()
+        let wait_ok: bool = try {
+            let _ = std.sys.Poll.wait(mut poll, mut ready, Option.Some(50_000_000u64))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !wait_ok {
+            hard_close = true
+            break
+        }
+
+        let client_readable: bool = false
+        let client_writable: bool = false
+        let client_dead: bool = false
+        let up_readable: bool = false
+        let up_writable: bool = false
+        let up_dead: bool = false
+        for i in 0..ready.len() {
+            let ev = ready[i]
+            if ev.token.raw == 1 {
+                if ev.readable { client_readable = true }
+                if ev.writable { client_writable = true }
+                if ev.hangup || ev.error { client_dead = true }
+            } else if ev.token.raw == 2 {
+                if ev.readable { up_readable = true }
+                if ev.writable { up_writable = true }
+                if ev.hangup || ev.error { up_dead = true }
+            }
+        }
+
+        if (client_readable || client_writable || client_dead) && !closing {
+            if client_writable && outbox.len() > 0 {
+                if !flush_bytes(client_raw, mut outbox) {
+                    hard_close = true
+                    break
+                }
+            }
+            if client_readable {
+                let ended: bool = false
+                let reads: u64 = 0
+                while reads < 4 {
+                    reads += 1
+                    match web_fd_read_some(client_raw, mut inbuf, 65536) {
+                        .Moved { n: _ } => {},
+                        .Blocked => break,
+                        .Ended => {
+                            ended = true
+                            break
+                        },
+                        .Failed => {
+                            ended = true
+                            break
+                        },
+                    }
+                }
+                if ended {
+                    bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, 1000u16)
+                } else {
+                    match bridge_handle_frames(mut inbuf, mut outbox, mut up_out, mut ws_frag) {
+                        .Some(code) => bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, code),
+                        .None => {},
+                    }
+                }
+            }
+            if client_dead && !closing {
+                bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, 1000u16)
+            }
+        }
+
+        if (up_readable || up_writable || up_dead) && !closing && up_raw >= 0 {
+            if up_writable && up_out.len() > 0 {
+                if !flush_bytes(up_raw, mut up_out) {
+                    bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, 1000u16)
+                }
+            }
+            if up_readable && !closing {
+                let ended: bool = false
+                let reads: u64 = 0
+                while reads < 4 && !closing {
+                    reads += 1
+                    tmp.clear()
+                    match web_fd_read_some(up_raw, mut tmp, 65536) {
+                        .Moved { n: _ } => {
+                            // Frame-coherent forwarding: the SPA expects exactly one croc
+                            // frame per WS message, but TCP reads can split or coalesce
+                            // frames. Reassemble in up_in and emit one message per frame.
+                            up_in.push_bytes(tmp.view_of())
+                            drain_upstream_frames(mut outbox, mut up_in)
+                        },
+                        .Blocked => break,
+                        .Ended => {
+                            ended = true
+                            break
+                        },
+                        .Failed => {
+                            ended = true
+                            break
+                        },
+                    }
+                }
+                if ended && !closing {
+                    bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, 1000u16)
+                }
+            }
+            if up_dead && !closing {
+                bridge_start_close(mut outbox, mut up_out, mut up_raw, mut closing, 1000u16)
+            }
+        }
+    }
+
+    std.sys.Poll.close(mut poll) ?? ()
+    if up_raw >= 0 {
+        web_close_fd(up_raw)
+    }
+    web_close_fd(client_raw)
+}
+
+priv fn web_ws_worker(move queue: Shared<Mutex<WsQueue>>, move wake: Shared<std.sync.Semaphore>)
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while true {
+        let job_opt: Option<WsJob> = queue.with_mutex { s =>
+            let out: Option<WsJob> = try {
+                Option.Some(s.jobs.pop()?)
+            } catch {
+                std.NotFound { .. } => Option.None,
+            }
+            out
+        }
+        match job_opt {
+            .Some(job) => {
+                bridge_job(move job, queue)
+                queue_release(queue)
+            },
+            .None => {
+                let done: bool = queue.with_mutex { s => s.closed }
+                if done {
+                    break
+                }
+                let _ = std.sync.Shared.with<std.sync.Semaphore, ()>(wake, |sem: std.sync.Semaphore| {
+                    std.sync.Semaphore.acquire(sem, 1u64)
+                })
+            },
+        }
+    }
+    queue.release_mutex()
+    wake.release()
+}
+
+// ---------------------------------------------------------------------------
+// HTTP routing and /ws upgrade
+// ---------------------------------------------------------------------------
+
+priv fn handle_request(
+    id: http.ConnId,
+    mut req: http.Request,
+    close: bool,
+    mut tx: std.bytes.Bytes,
+    opts: WebOptions,
+    queue: Shared<Mutex<WsQueue>>,
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    let _ = close
+    let method = req.head.method
+    let path = http.path(req.rx.view_of(), req.head)
+    let is_head = method is .Head
+    let is_get = method is .Get
+    if path == "/ws" {
+        if !is_get {
+            queue_simple(mut tx, 405u16, "Method Not Allowed", b"method not allowed\n")
+            return .Respond
+        }
+        return handle_ws_request(id, req, mut tx, opts, queue)
+    }
+    if !is_get && !is_head {
+        queue_simple(mut tx, 405u16, "Method Not Allowed", b"method not allowed\n")
+        return .Respond
+    }
+    if path == "/healthz" {
+        let extra: Vec<str> = Vec.new()
+        queue_http(mut tx, 200u16, "OK", b"ok\n", .Some("text/plain; charset=utf-8"), extra, is_head)
+        return .Respond
+    }
+    if path == "/config.js" {
+        let body = Web.config_js(opts.relays, opts.password)
+        let bytes = std.bytes.of_str(body)
+        let extra: Vec<str> = Vec.new()
+        extra.push("Cache-Control: no-store")
+        extra.push("X-Content-Type-Options: nosniff")
+        queue_http(mut tx, 200u16, "OK", bytes, .Some("text/javascript; charset=utf-8"), extra, is_head)
+        return .Respond
+    }
+    handle_static(mut tx, path, req, opts, is_head)
+    .Respond
 }
 
 priv fn handle_ws_request(
-    mut s: WebServer,
-    mut poll: std.sys.Poller,
-    fd: i32,
-    mut c: WebConn,
-    req: HttpRequest,
+    id: http.ConnId,
+    req: http.Request,
+    mut tx: std.bytes.Bytes,
     opts: WebOptions,
-) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } {
-    let params = Web.parse_query(req.query)
+    queue: Shared<Mutex<WsQueue>>,
+) -> http.StreamAction needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    if !queue_reserve(queue) {
+        queue_simple(mut tx, 503u16, "Service Unavailable", b"websocket capacity exhausted\n")
+        return .Respond
+    }
+    let head = req.head
+    let query = http.query_text(req.rx.view_of(), head)
+    let params = Web.parse_query(query)
     let target_opt = Web.resolve_ws_target(opts, params)
     let .Some(target) = target_opt else {
-        queue_simple(mut c, 403u16, "Forbidden", b"relay address or port is not allowed\n")
-        return
+        queue_release(queue)
+        queue_simple(mut tx, 403u16, "Forbidden", b"relay address or port is not allowed\n")
+        return .Respond
     }
-    let origin_opt = req_header(req.headers, "origin")
+    let origin_opt = req.header("Origin")
     if origin_opt is .Some(origin) {
-        let host = if req_header(req.headers, "host") is .Some(h) {
-            h
-        } else {
-            ""
+        let host_opt = req.header("Host")
+        let host = match host_opt {
+            .Some(h) => h,
+            .None => "",
         }
         if !Web.origin_allowed(origin, host, opts.public_host, opts.public_port) {
-            queue_simple(mut c, 403u16, "Forbidden", b"request origin is not authorized\n")
-            return
+            queue_release(queue)
+            queue_simple(mut tx, 403u16, "Forbidden", b"request origin is not authorized\n")
+            return .Respond
         }
     }
-    let up_opt = dial_upstream(target.host, target.port)
-    let .Some(up_fd) = up_opt else {
-        queue_simple(mut c, 502u16, "Bad Gateway", b"relay is unavailable\n")
-        return
+    let addr_opt: Option<std.sys.SocketAddr> = queue.with_mutex { s =>
+        match s.addrs.lookup(target.host) {
+            .Some(addr) => Option.Some(std.sys.SocketAddr.with_port(addr, target.port)),
+            .None => Option.None,
+        }
     }
-    let upgrade_opt = req_header(req.headers, "upgrade")
-    let connection_opt = req_header(req.headers, "connection")
-    let key_opt = req_header(req.headers, "sec-websocket-key")
-    let version_opt = req_header(req.headers, "sec-websocket-version")
+    let .Some(addr) = addr_opt else {
+        queue_release(queue)
+        queue_simple(mut tx, 502u16, "Bad Gateway", b"relay is unavailable\n")
+        return .Respond
+    }
+    let up_opt = dial_upstream_addr(addr, WS_DIAL_TIMEOUT_NS)
+    let .Some(up_fd) = up_opt else {
+        queue_release(queue)
+        queue_simple(mut tx, 502u16, "Bad Gateway", b"relay is unavailable\n")
+        return .Respond
+    }
+    let upgrade_opt = req.header("Upgrade")
+    let connection_opt = req.header("Connection")
+    let key_opt = req.header("Sec-WebSocket-Key")
+    let version_opt = req.header("Sec-WebSocket-Version")
     let upgrade_ok = if upgrade_opt is .Some(u) {
-        std.text.lower(u).contains("websocket")
+        std.text.lower(u).contains("websocket") && head.is_upgrade()
     } else {
         false
     }
@@ -1207,8 +1696,9 @@ priv fn handle_ws_request(
     }
     if !upgrade_ok || !connection_ok {
         web_close_fd(up_fd)
-        queue_simple(mut c, 426u16, "Upgrade Required", b"websocket upgrade required\n")
-        return
+        queue_release(queue)
+        queue_simple(mut tx, 426u16, "Upgrade Required", b"websocket upgrade required\n")
+        return .Respond
     }
     let key_valid = if key_opt is .Some(k) {
         std.text.trim(k).len() > 0
@@ -1222,8 +1712,9 @@ priv fn handle_ws_request(
     }
     if !key_valid || !version_ok {
         web_close_fd(up_fd)
-        queue_simple(mut c, 400u16, "Bad Request", b"bad websocket handshake\n")
-        return
+        queue_release(queue)
+        queue_simple(mut tx, 400u16, "Bad Request", b"bad websocket handshake\n")
+        return .Respond
     }
     let key = if key_opt is .Some(k) {
         std.text.trim(k).clone()
@@ -1231,421 +1722,88 @@ priv fn handle_ws_request(
         ""
     }
     let accept = Web.ws_accept_key(key)
-    c.outbox.push_str("HTTP/1.1 101 Switching Protocols\r\n")
-    c.outbox.push_str("Upgrade: websocket\r\n")
-    c.outbox.push_str("Connection: Upgrade\r\n")
-    c.outbox.push_str("Sec-WebSocket-Accept: ")
-    c.outbox.push_str(accept)
-    c.outbox.push_str("\r\n\r\n")
-    c.upstream_fd = up_fd
-    c.ws_frag = 0
-    c.ping_counter = 0
-    c.next_ping = std.sys.Clock.now() + WS_PING_NS
-    c.state = ST_WS
-    s.upstream_owner.insert(up_fd, fd)
-    let watched = web_watch_token(mut poll, up_fd, web_upstream_token(up_fd), std.sys.Interest.of(.Readable))
-    if !watched {
-        let _ = s.upstream_owner.remove(up_fd)
-        web_close_fd(up_fd)
-        c.upstream_fd = -1
-        c.state = ST_CLOSING
+    tx.push_str("HTTP/1.1 101 Switching Protocols\r\n")
+    tx.push_str("Upgrade: websocket\r\n")
+    tx.push_str("Connection: Upgrade\r\n")
+    tx.push_str("Sec-WebSocket-Accept: ")
+    tx.push_str(accept)
+    tx.push_str("\r\n\r\n")
+    let since_ns = std.sys.Clock.now()
+    queue.with_mutex { s =>
+        s.pending.insert(id.raw(), PendingUp { fd: up_fd, since_ns: since_ns })
     }
+    .UpgradeDetach
 }
 
-priv fn route_request(
-    mut s: WebServer,
-    mut poll: std.sys.Poller,
-    fd: i32,
-    mut c: WebConn,
-    req: HttpRequest,
-) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
-    let opts = s.opts.clone()
-    if req.path == "/healthz" {
-        if req.method != "GET" && req.method != "HEAD" {
-            queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
-            return
+priv fn detach_upgrade(
+    move detached: http.DetachedConn,
+    queue: Shared<Mutex<WsQueue>>,
+    wake: Shared<std.sync.Semaphore>,
+) needs { std.sys.Net, std.os.Libc } {
+    let cid = detached.id()
+    let up_opt: Option<i32> = queue.with_mutex { s =>
+        match s.pending.remove(cid.raw()) {
+            .Some(p) => Option.Some(p.fd),
+            .None => Option.None,
         }
-        let extra: Vec<str> = Vec.new()
-        queue_http(mut c, 200u16, "OK", b"ok\n", .Some("text/plain; charset=utf-8"), extra, req.method == "HEAD")
-        c.state = ST_CLOSING
-        return
     }
-    if req.path == "/config.js" {
-        if req.method != "GET" && req.method != "HEAD" {
-            queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
-            return
-        }
-        let body = Web.config_js(opts.relays, opts.password)
-        let bytes = std.bytes.of_str(body)
-        let extra: Vec<str> = Vec.new()
-        extra.push("Cache-Control: no-store")
-        extra.push("X-Content-Type-Options: nosniff")
-        queue_http(mut c, 200u16, "OK", bytes, .Some("text/javascript; charset=utf-8"), extra, req.method == "HEAD")
-        c.state = ST_CLOSING
-        return
-    }
-    if req.path == "/ws" {
-        if req.method != "GET" {
-            queue_simple(mut c, 405u16, "Method Not Allowed", b"method not allowed\n")
-            return
-        }
-        handle_ws_request(mut s, mut poll, fd, mut c, req, opts)
-        return
-    }
-    handle_static(mut c, req, opts)
-}
-
-// ---------------------------------------------------------------------------
-// WebSocket bridge
-// ---------------------------------------------------------------------------
-
-priv fn handle_ws_frames(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    let count: u64 = 0
-    while c.state == ST_WS && count < 256 {
-        count += 1
-        match Web.ws_parse(mut c.inbuf, WS_MAX_PAYLOAD) {
-            .More => break,
-            .Bad { code } => {
-                start_close(mut s, mut poll, mut c, code)
-                break
-            },
-            .Frame(frame) => {
-                let opcode = frame.opcode
-                let fin = frame.fin
-                let payload = frame.payload
-                if opcode == 0u8 {
-                    if c.ws_frag != 2u8 {
-                        start_close(mut s, mut poll, mut c, 1002u16)
-                        break
+    match http.DetachedConn.into_fd(move detached) {
+        .Ok((fd, buffered)) => {
+            let client_raw = std.os.into_raw(move fd)
+            match up_opt {
+                .Some(up_raw) => {
+                    let closed_now: bool = queue.with_mutex { s => s.closed }
+                    if closed_now {
+                        web_close_fd(client_raw)
+                        web_close_fd(up_raw)
+                        queue_release(queue)
+                    } else {
+                        queue.with_mutex { s =>
+                            s.jobs.push(WsJob {
+                                client_raw: client_raw,
+                                buffered: move buffered,
+                                upstream_raw: up_raw,
+                            })
+                        }
+                        sem_post(wake, 1u64)
                     }
-                    if c.up_out.len() + payload.len() > WS_MAX_PAYLOAD {
-                        start_close(mut s, mut poll, mut c, 1009u16)
-                        break
-                    }
-                    c.up_out.push_bytes(payload)
-                    if fin {
-                        c.ws_frag = 0
-                    }
-                } else if opcode == 1u8 {
-                    start_close(mut s, mut poll, mut c, 1003u16)
-                    break
-                } else if opcode == 2u8 {
-                    if c.ws_frag != 0u8 {
-                        start_close(mut s, mut poll, mut c, 1002u16)
-                        break
-                    }
-                    if c.up_out.len() + payload.len() > WS_MAX_PAYLOAD {
-                        start_close(mut s, mut poll, mut c, 1009u16)
-                        break
-                    }
-                    if !fin {
-                        c.ws_frag = 2u8
-                    }
-                    c.up_out.push_bytes(payload)
-                } else if opcode == 8u8 {
-                    start_close(mut s, mut poll, mut c, 1000u16)
-                    break
-                } else if opcode == 9u8 {
-                    let pong = Web.ws_encode(10u8, payload, true)
-                    c.outbox.push_bytes(pong)
-                } else if opcode == 10u8 {
-                    // pong: ignored
-                } else {
-                    start_close(mut s, mut poll, mut c, 1002u16)
-                    break
-                }
-            },
-        }
-    }
-}
-
-priv fn process_client_input(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
-    if c.state == ST_HTTP {
-        let end_opt = find_header_end(c.inbuf)
-        let .Some(end) = end_opt else {
-            if c.inbuf.len() > WS_HEADER_MAX {
-                queue_simple(mut c, 431u16, "Request Header Fields Too Large", b"request header too large\n")
-            }
-            return
-        }
-        if end > WS_HEADER_MAX {
-            queue_simple(mut c, 431u16, "Request Header Fields Too Large", b"request header too large\n")
-            return
-        }
-        let head_bytes = c.inbuf.view_range(0, end)
-        let head_text: str = std.text.from_utf8_slice(head_bytes) catch {
-            std.Malformed { .. } => {
-                c.inbuf.consume(end + 4)
-                queue_simple(mut c, 400u16, "Bad Request", b"bad request\n")
-                return
-            },
-        }
-        c.inbuf.consume(end + 4)
-        let req_opt = Web.parse_head(head_text)
-        let .Some(req) = req_opt else {
-            queue_simple(mut c, 400u16, "Bad Request", b"bad request\n")
-            return
-        }
-        route_request(mut s, mut poll, fd, mut c, req)
-    }
-    if c.state == ST_WS {
-        handle_ws_frames(mut s, mut poll, fd, mut c)
-    }
-}
-
-priv fn finish_client_io(
-    mut s: WebServer,
-    mut poll: std.sys.Poller,
-    owner_fd: i32,
-    mut c: WebConn,
-) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    if c.outbox.len() > 0 {
-        if !flush_bytes(owner_fd, mut c.outbox) {
-            finalize_client(mut s, mut poll, owner_fd, mut c)
-            return false
-        }
-    }
-    if c.state == ST_CLOSING && c.outbox.len() == 0 {
-        finalize_client(mut s, mut poll, owner_fd, mut c)
-        return false
-    }
-    apply_client_watch(mut poll, owner_fd, c.state, c.outbox.len() > 0)
-    if c.upstream_fd >= 0 {
-        apply_upstream_watch(mut poll, c.upstream_fd, c.up_out.len() > 0)
-    }
-    true
-}
-
-priv fn on_client_event(
-    mut s: WebServer,
-    mut poll: std.sys.Poller,
-    fd: i32,
-    readable: bool,
-    writable: bool,
-    dead: bool,
-) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
-    if !s.sessions.contains(fd) {
-        return
-    }
-    let held = s.sessions.remove(fd)
-    let .Some(c) = held else {
-        return
-    }
-    if writable && c.outbox.len() > 0 {
-        if !flush_bytes(fd, mut c.outbox) {
-            finalize_client(mut s, mut poll, fd, mut c)
-            return
-        }
-    }
-    if readable && c.state != ST_CLOSING {
-        let reads: u64 = 0
-        while reads < 4 {
-            reads += 1
-            match web_fd_read_some(fd, mut c.inbuf, 65536) {
-                .Moved { n: _ } => {},
-                .Blocked => break,
-                .Ended => {
-                    start_close(mut s, mut poll, mut c, 1000u16)
-                    break
                 },
-                .Failed => {
-                    start_close(mut s, mut poll, mut c, 1000u16)
-                    break
+                .None => {
+                    web_close_fd(client_raw)
                 },
             }
-        }
-        if c.state == ST_HTTP || c.state == ST_WS {
-            process_client_input(mut s, mut poll, fd, mut c)
-        }
-    }
-    if dead && c.state != ST_CLOSING {
-        start_close(mut s, mut poll, mut c, 1000u16)
-    }
-    if c.upstream_fd >= 0 && c.up_out.len() > 0 {
-        if !flush_bytes(c.upstream_fd, mut c.up_out) {
-            start_close(mut s, mut poll, mut c, 1000u16)
-        }
-    }
-    let alive = finish_client_io(mut s, mut poll, fd, mut c)
-    if alive {
-        s.sessions.insert(fd, move c)
+        },
+        .Err(back) => {
+            detach_abort_upstream(queue, up_opt)
+            back.close()
+        },
     }
 }
 
-/// Emit buffered upstream bytes as WS messages, one per complete croc frame.
-/// Frames larger than 64 KiB ride as fragmented WS messages; browsers
-/// reassemble fragments transparently.
-priv fn drain_upstream_frames(mut c: WebConn) {
+/// Close queued bridge jobs on shutdown, freeing both descriptors and admission slots.
+priv fn drain_jobs(queue: Shared<Mutex<WsQueue>>) needs { std.os.Libc, std.sys.Net } {
     loop {
-        if c.up_in.len() < 8 {
-            return
-        }
-        if c.up_in.byte(0) != 99u8 || c.up_in.byte(1) != 114u8 || c.up_in.byte(2) != 111u8 || c.up_in.byte(3) != 99u8 {
-            // Not croc framing: forward the whole buffer raw as a defensive fallback.
-            push_ws_message(mut c, c.up_in.view_of())
-            c.up_in.clear()
-            return
-        }
-        let len: u64 = std.bytes.load_u32_le(c.up_in.view_range(0, 8), 4).to_u64()
-        if c.up_in.len() < 8 + len {
-            return
-        }
-        // The relay sends single-byte keepalive pings to a waiting peer. The SPA
-        // cannot decode them (they are not encrypted app messages) and its control
-        // reader dies on the first one — drop them here, like the official gateway.
-        if len == 1 && c.up_in.byte(8) == 1u8 {
-            c.up_in.consume(9)
-            continue
-        }
-        push_ws_message(mut c, c.up_in.view_range(0, 8 + len))
-        c.up_in.consume(8 + len)
-    }
-}
-
-/// Push bytes as one WS binary message, fragmenting at 64 KiB payload boundaries.
-priv fn push_ws_message(mut c: WebConn, bytes: [u8]) {
-    let total: u64 = bytes.len()
-    if total <= 65536 {
-        let frame = Web.ws_encode(2u8, bytes, true)
-        c.outbox.push_bytes(frame)
-        return
-    }
-    let at: u64 = 0
-    c.outbox.push_bytes(Web.ws_encode(2u8, bytes[0..65536], false))
-    at = 65536
-    while at < total {
-        let end: u64 = if at + 65536 < total { at + 65536 } else { total }
-        c.outbox.push_bytes(Web.ws_encode(0u8, bytes[at..end], end == total))
-        at = end
-    }
-}
-
-priv fn on_upstream_event(
-    mut s: WebServer,
-    mut poll: std.sys.Poller,
-    up_fd: i32,
-    owner_fd: i32,
-    readable: bool,
-    writable: bool,
-    dead: bool,
-) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    if !s.sessions.contains(owner_fd) || !s.upstream_owner.contains(up_fd) {
-        let _ = s.upstream_owner.remove(up_fd)
-        web_poll_unwatch(mut poll, up_fd)
-        web_close_fd(up_fd)
-        return
-    }
-    let held = s.sessions.remove(owner_fd)
-    let .Some(c) = held else {
-        return
-    }
-    if writable && c.up_out.len() > 0 {
-        if !flush_bytes(up_fd, mut c.up_out) {
-            start_close(mut s, mut poll, mut c, 1000u16)
-            let alive = finish_client_io(mut s, mut poll, owner_fd, mut c)
-            if alive {
-                s.sessions.insert(owner_fd, move c)
+        let job_opt: Option<WsJob> = queue.with_mutex { s =>
+            let out: Option<WsJob> = try {
+                Option.Some(s.jobs.pop()?)
+            } catch {
+                std.NotFound { .. } => Option.None,
             }
-            return
+            out
         }
-    }
-    let closing: bool = false
-    if readable && c.state != ST_CLOSING {
-        let tmp = std.bytes.Bytes.with_capacity(65536)
-        let reads: u64 = 0
-        while reads < 4 {
-            reads += 1
-            tmp.clear()
-            match web_fd_read_some(up_fd, mut tmp, 65536) {
-                .Moved { n: _ } => {
-                    // Frame-coherent forwarding: the SPA expects exactly one croc
-                    // frame per WS message, but TCP reads can split or coalesce
-                    // frames. Reassemble in up_in and emit one message per frame.
-                    c.up_in.push_bytes(tmp.view_of())
-                    drain_upstream_frames(mut c)
-                },
-                .Blocked => break,
-                .Ended => {
-                    closing = true
-                    break
-                },
-                .Failed => {
-                    closing = true
-                    break
-                },
-            }
-        }
-    }
-    if closing && c.state != ST_CLOSING {
-        start_close(mut s, mut poll, mut c, 1000u16)
-    }
-    if dead && c.state != ST_CLOSING {
-        start_close(mut s, mut poll, mut c, 1000u16)
-    }
-    let alive = finish_client_io(mut s, mut poll, owner_fd, mut c)
-    if alive {
-        s.sessions.insert(owner_fd, move c)
-    }
-}
-
-priv fn tick_pings(mut s: WebServer, mut poll: std.sys.Poller, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    let fds: Vec<i32> = Vec.new()
-    for fd in s.sessions.keys_view() {
-        fds.push(fd)
-    }
-    for i in 0..fds.len() {
-        let fd = fds[i]
-        if !s.sessions.contains(fd) {
-            continue
-        }
-        let held = s.sessions.remove(fd)
-        if held is .Some(c) {
-            if c.state == ST_WS && now >= c.next_ping {
-                let payload = std.bytes.Bytes.with_capacity(8)
-                payload.push_u64_be(c.ping_counter)
-                c.ping_counter += 1
-                let frame = Web.ws_encode(9u8, payload.view_of(), true)
-                c.outbox.push_bytes(frame)
-                c.next_ping = now + WS_PING_NS
-                if !flush_bytes(fd, mut c.outbox) {
-                    finalize_client(mut s, mut poll, fd, mut c)
-                    continue
-                }
-                apply_client_watch(mut poll, fd, c.state, c.outbox.len() > 0)
-                s.sessions.insert(fd, move c)
-            } else {
-                s.sessions.insert(fd, move c)
-            }
-        }
-    }
-}
-
-priv fn web_accept_all(mut s: WebServer, mut poll: std.sys.Poller, listener: i32) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
-    loop {
-        let l = std.os.from_raw(listener)
-        let next: Option<std.os.Fd> = try {
-            Option.Some(std.sys.Net.accept_nonblocking(l)?)
-        } catch {
-            std.sys.IoError { kind: _, path: _ } => .None,
-        }
-        let _ = std.os.into_raw(move l)
-        match next {
+        match job_opt {
+            .Some(job) => {
+                web_close_fd(job.client_raw)
+                web_close_fd(job.upstream_raw)
+                queue_release(queue)
+            },
             .None => break,
-            .Some(client) => {
-                let fd = std.os.into_raw(move client)
-                if web_watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable)) {
-                    s.sessions.insert(fd, WebConn.new())
-                } else {
-                    web_close_fd(fd)
-                }
-                continue
-            },
         }
     }
 }
 
 /// Serve the croc-web compatible site, `/config.js`, `/healthz` and `/ws` bridge.
-pub fn Web.serve(opts: WebOptions) -> () needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+pub fn Web.serve(opts: WebOptions) -> () needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let bind_opt = resolve_host_opt(opts.bind_host, opts.bind_port)
     let .Some(bind_addr) = bind_opt else {
         fail std.sys.io(std.sys.IoKind.Invalid, opts.bind_host)
@@ -1661,44 +1819,192 @@ pub fn Web.serve(opts: WebOptions) -> () needs { std.os.Libc, std.sys.Net, std.s
         std.sys.Net.close_quiet(move listener)
         fail std.sys.io(std.sys.IoKind.Invalid, "nonblocking")
     }
-    let listener_raw = std.os.into_raw(move listener)
-    let poll = std.sys.Poll.open()?
-    let s = WebServer { opts: opts.clone(), sessions: Map.new<i32, WebConn>(), upstream_owner: Map.new<i32, i32>() }
-    let watched = web_watch_token(mut poll, listener_raw, WEB_LISTENER_BASE, std.sys.Interest.of(.Readable))
-    if !watched {
-        web_close_fd(listener_raw)
-        std.sys.Poll.close(mut poll) ?? ()
-        fail std.sys.io(std.sys.IoKind.Invalid, "listener poll")
-    }
-    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
-    loop {
-        let wait_failed: bool = try {
-            let _ = std.sys.Poll.wait(mut poll, mut events, .Some(100000000))?
-            false
+    let lfd = listener.borrow()
+    let lraw = lfd.raw_fd()
+    let sockets = http.SocketTransport { listener: lfd }
+    let max_conns: u64 = http.ServeOptions {}.max_conns
+    let q0 = WsQueue.new()
+    q0.addrs = resolve_relay_addrs(opts)
+    let queue = Shared.new_mutex<WsQueue>(q0)
+    defer queue.release_mutex()
+    let wake = Shared.new<std.sync.Semaphore>(std.sync.Semaphore.new(0u64))
+    defer wake.release()
+    provide { WebStreamSite(opts, queue, wake) } {
+        let router = http.compile_stream_app() catch {
+            _ => {
+                std.sys.Net.close_quiet(move listener)
+                fail std.sys.io(std.sys.IoKind.Invalid, "routes")
+            },
+        }
+        let reactor_opt: Option<http.Reactor> = try {
+            Option.Some(http.Reactor.open(http.Config {}, lraw, max_conns)?)
         } catch {
-            std.sys.IoError { kind: _, path: _ } => true,
+            std.sys.IoError { .. } => Option.None,
         }
-        if wait_failed {
-            break
+        let .Some(reactor) = reactor_opt else {
+            std.sys.Net.close_quiet(move listener)
+            fail std.sys.io(std.sys.IoKind.Invalid, "reactor")
         }
-        for i in 0..events.len() {
-            let ev = events[i]
-            let raw = ev.token.raw
-            if raw == WEB_LISTENER_BASE {
-                web_accept_all(mut s, mut poll, listener_raw)
-            } else if raw >= WEB_UPSTREAM_BASE {
-                let fd = (raw - WEB_UPSTREAM_BASE - 1).to_i32()
-                let owner_opt = s.upstream_owner.lookup(fd)
-                if owner_opt is .Some(owner) {
-                    on_upstream_event(mut s, mut poll, fd, owner, ev.readable, ev.writable, ev.hangup || ev.error)
+        scope {
+            let w1 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w2 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w3 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w4 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w5 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w6 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w7 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w8 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w9 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w10 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w11 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w12 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w13 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w14 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w15 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w16 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w17 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w18 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w19 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w20 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w21 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w22 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w23 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w24 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w25 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w26 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w27 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w28 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w29 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w30 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w31 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w32 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w33 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w34 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w35 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w36 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w37 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w38 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w39 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w40 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w41 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w42 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w43 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w44 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w45 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w46 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w47 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w48 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w49 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w50 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w51 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w52 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w53 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w54 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w55 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w56 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w57 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w58 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w59 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w60 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w61 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w62 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w63 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let w64 = fork { web_ws_worker(move queue.share(), move wake.share()) }
+            let date = http.DateCache.new()
+            let ms: u64 = std.sys.Clock.now() / 1_000_000
+            while !std.tasks.scope_cancelled() {
+                sweep_pending(queue, std.sys.Clock.now(), WS_PENDING_TTL_NS)
+                let wait_failed: bool = try {
+                    reactor.wait_capped(ms, 100u64)?
+                    false
+                } catch {
+                    std.sys.IoError { .. } => true,
                 }
-            } else if raw > 0 {
-                let fd = (raw - 1).to_i32()
-                if s.sessions.contains(fd) {
-                    on_client_event(mut s, mut poll, fd, ev.readable, ev.writable, ev.hangup || ev.error)
+                if wait_failed {
+                    break
+                }
+                let now = http.DateCache.now(mut date)
+                ms = now.ms
+                let dispatch_failed: bool = try {
+                    reactor.dispatch_stream_service_sockets(sockets, router, now)?
+                    false
+                } catch {
+                    std.sys.IoError { .. } => true,
+                }
+                if dispatch_failed {
+                    break
                 }
             }
+            queue.with_mutex { s => s.closed = true }
+            sem_post(wake, WS_MAX_SESSIONS)
+            w1.cancel()
+            w2.cancel()
+            w3.cancel()
+            w4.cancel()
+            w5.cancel()
+            w6.cancel()
+            w7.cancel()
+            w8.cancel()
+            w9.cancel()
+            w10.cancel()
+            w11.cancel()
+            w12.cancel()
+            w13.cancel()
+            w14.cancel()
+            w15.cancel()
+            w16.cancel()
+            w17.cancel()
+            w18.cancel()
+            w19.cancel()
+            w20.cancel()
+            w21.cancel()
+            w22.cancel()
+            w23.cancel()
+            w24.cancel()
+            w25.cancel()
+            w26.cancel()
+            w27.cancel()
+            w28.cancel()
+            w29.cancel()
+            w30.cancel()
+            w31.cancel()
+            w32.cancel()
+            w33.cancel()
+            w34.cancel()
+            w35.cancel()
+            w36.cancel()
+            w37.cancel()
+            w38.cancel()
+            w39.cancel()
+            w40.cancel()
+            w41.cancel()
+            w42.cancel()
+            w43.cancel()
+            w44.cancel()
+            w45.cancel()
+            w46.cancel()
+            w47.cancel()
+            w48.cancel()
+            w49.cancel()
+            w50.cancel()
+            w51.cancel()
+            w52.cancel()
+            w53.cancel()
+            w54.cancel()
+            w55.cancel()
+            w56.cancel()
+            w57.cancel()
+            w58.cancel()
+            w59.cancel()
+            w60.cancel()
+            w61.cancel()
+            w62.cancel()
+            w63.cancel()
+            w64.cancel()
+            reactor.close_sockets(sockets)
+            sweep_pending(queue, std.sys.Clock.now(), 0u64)
+            drain_jobs(queue)
+            std.sys.Net.close_quiet(move listener)
         }
-        tick_pings(mut s, mut poll, std.sys.Clock.now())
     }
 }

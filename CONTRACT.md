@@ -2,7 +2,10 @@
 
 Target: clean-room, wire-compatible subset of `schollz/croc` v11.7.5 in Blood 0.0.30.
 All files are `namespace croc_bleed` unless noted; all `.blood` sources live under `src/`
-(`package.blood` sets `src: "src"`, manifest stays at the root). Reference sources are vendored under
+(`package.blood` sets `src: "src"`, manifest stays at the root). `package.blood` also pins
+external Blood deps (`web.build`, `web.http` from blood-web, plus Blood `http`/`tls`);
+`package.lock` pins the transitive graph, so building needs network or a warmed cache.
+Reference sources are vendored under
 `/tmp/opencode/croc-ref/` (`pake/pake.go`, `siec/siec.go`, `web/pake.ts`, `vectors.txt`)
 and the official binary is `/tmp/opencode/croc-ref/croc`.
 

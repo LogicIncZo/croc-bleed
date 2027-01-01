@@ -56,6 +56,7 @@
       <li><code>--relay</code> parses <code>host:port</code>, not bracketed IPv6.</li>
       <li>Blood's own cryptography and TLS are early pre-alpha and unaudited; do not treat this as production-grade cryptography.</li>
       <li>The web server's inbound WebSocket frame cap is <code>64 MiB + 64</code> (oversize closes with 1009) rather than truly unlimited.</li>
+      <li>The web server's HTTP parser is blood-web <code>pkg/http</code>: limits are 8 KiB head, 32 headers and 1 MiB body (previously 64 KiB head), encoded-slash traversal targets (<code>%2f</code>) return 400 before routing (still rejected), malformed heads / <code>OPTIONS *</code> / HTTP/1.0 upgrade attempts get <code>pkg/http</code> 426 responses, unknown methods get the parser's 501 instead of the old 405, and <code>Expect: 100-continue</code> is not answered. <code>/ws</code> admits at most 64 concurrent sessions (overflow returns 503 <code>websocket capacity exhausted</code> before dialing), resolves relay hosts at startup with a 2&nbsp;s bounded non-blocking upstream dial, and sweeps stale pending upstreams after 5&nbsp;s.</li>
     </ul>
 
     <blockquote><p>Flaws declared, shipped anyway: croc-bleed follows the <a href="https://logicinczo.github.io/OpenFlaw/">OpenFlaw manifesto</a> — everything on this page is an open declaration, not a buried changelog.</p></blockquote>

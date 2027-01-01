@@ -1,9 +1,13 @@
 # croc-bleed
 
-Clean-room Blood implementation of the `croc` v11.7.5 wire protocol. Single Blood
-package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), entry
+Clean-room Blood implementation of the `croc` v11.7.5 wire protocol. Root Blood package
+(`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), entry
 `croc_bleed.main` → CLI subcommands `relay` / `send` / `receive` (alias `recv`) / `web` /
-`config` / `setup`.
+`config` / `setup`. Not dependency-free: `package.blood` pins `web.build` and `web.http`
+from `anomalyco/blood-web` at rev `85682a589838882ca34cfdb18b54f6b32c8870de` (no tags;
+experimental, Blood 0.0.30) plus `std` packages `http` and `tls`, and `package.lock`
+pins all 15 transitive deps. Builds/CI need network or a warmed package cache to fetch
+the pinned git dep + Blood packages.
 
 ## Read first
 - `CONTRACT.md` — the protocol contract: constants, exact JSON key names/order, per-module
@@ -16,8 +20,13 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 
 ## Commands
 - Inner loop `blood test`; finish gate `blood check && blood lint` (verified green on
-  2027-01-01: check ok, 0 lint findings, 61/61 tests). CI runs all three plus a `--release`
+  2027-01-01: check ok, 0 lint findings, 74/74 tests). CI runs all three plus a `--release`
   build and the browser E2E.
+- Dependencies and caps: `package.blood` declares `.Blood` deps `http` and `tls`, direct
+  `web.build` (caps Fs+Stdio) and `web.http` (caps Clock/Fs/Net/Process/Random/Scheduler),
+  and grants `web.http -> http -> schedule` and `web.http -> http -> tls.io`. `package.lock`
+  pins the whole graph; keep it in sync when touching `package.blood`. First build needs
+  network access (or a warmed cache) for the blood-web git rev and the Blood packages.
 - Config and setup: `src/config.blood` holds the JSON config schema/defaults/validation and
   `src/main.blood` implements `config path|show|get|set|unset|reset` and `setup --relay
   public|own ... --tunnel none|opentunnel`. Config file path: `--config PATH` >
@@ -74,8 +83,26 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 
 ## Layout and wire-exactness
 - Modules in `src/`: crypto `bigint`/`ec`/`spake2`; wire `frame`/`message`/`wordlist`/
-  `codephrase`; config `config`; `relay`; `client`; `web` (HTTP + `/ws` WebSocket-to-TCP
-  bridge); `main` (CLI). Tests are siblings `*_tests.blood` in `src/`.
+  `codephrase`; config `config`; `relay`; `client`; `web` (blood-web `web.http` + first-party
+  `pkg/http` server: `http.StreamApp` layer + `Reactor`/`SocketTransport` loop + exact response
+  serializer, plus raw `/ws` WebSocket-to-TCP bridge); `sitebuild` (Blood site shell builder);
+  `main` (CLI). Tests are siblings `*_tests.blood` in `src/`.
+- Web server architecture: HTTP/static/`/config.js`/`/healthz` run through `pkg/http` with a
+  custom exact HTTP/1.1 response serializer; `/ws` keeps the old policy (allowlist + Origin
+  check, relay keepalive ping stripping on relay→browser, frame-coherent forwarding, 64 KiB
+  fragmentation, 25 s server pings, close codes, dial-before-101) behind a 64-worker raw-fd
+  bridge queue (the SPA opens 5 concurrent WS channels). Admission is capped at 64 sessions
+  atomically under `WsQueue` before dialing/101, slots release on every exit, and overflow
+  gets `503` plain text (`websocket capacity exhausted\n`); stale pending upstreams are swept
+  after 5 s (plus shutdown drain), idle workers block on a shared `Semaphore` wake (no polling),
+  relay hosts resolve at startup, upstream dials are bounded 2 s non-blocking connects, and
+  the reactor waits at most 100 ms per turn so shutdown/cancel promptly closes active
+  bridges. Known `pkg/http` parser deviations: encoded-slash traversal targets (`%2f`) are
+  rejected with 400 before routing (still rejected; old server returned 404), parser limits
+  are `pkg/http` defaults (8 KiB head, 32 headers, 1 MiB body vs old 64 KiB), malformed heads
+  / `OPTIONS *` / HTTP/1.0 upgrade attempts get `pkg/http` 426 responses, unknown methods
+  get the parser's 501 instead of the old 405, and `check_head = Proceed` suppresses
+  `100-continue`.
 - Agent skill lives at the tracked path `skills/croc-bleed/SKILL.md` (symlinked to
   `/root/.config/opencode/skills/croc-bleed` on this host; `.opencode/` is gitignored).
 - Wire-exactness beats idiomatic code; several things are asserted byte-for-byte in tests:
@@ -90,7 +117,8 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
     relay handshake frames are uncompressed.
 - All crypto is `std.crypto`/`std.hash` except SPAKE2 curve math in `bigint`/`ec`.
 - `/ws` bridge strips relay keepalive pings (`0x01` frames) on the relay→browser path
-  (`src/web.blood`) — the official SPA cannot decode them and dies silently.
+  (`src/web.blood`) — the official SPA cannot decode them and dies silently. Post-handshake
+  responses/headers are asserted in `web_tests.blood`; keep exact response bytes intact.
 
 ## Reference and interop
 - Official croc v11.7.5 Go sources + binary at `/tmp/opencode/croc-ref/` (tmp; re-fetch per
@@ -108,11 +136,21 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
   `mirror_webdist.py` **deletes `webdist/`** (`shutil.rmtree`) unless `--no-clean`, needs
   network, and caches the upstream binary in `/tmp/opencode/croc-web-ref`; `build_site.py`
   requires `webdist/app/index.html` and writes `webdist/index.html`, `default.txt` and the
-  rebranded `webdist/app/index.html`.
+  rebranded `webdist/app/index.html` (idempotent; byte-identical output).
+- `scripts/build_site.py` is now a thin wrapper running
+  `blood run croc_bleed.sitebuild.main -- <ROOT>`; the logic lives in `src/sitebuild.blood`
+  and uses blood-web `web.build.Site` (`add_html` static Tier 0 for landing `/` and branded
+  `/app/` shell, `add_raw` for `default.txt` + patched hashed SPA entry bundle; `clean=false`,
+  `prune=false`, all `emit_*` false; version chip from `package.blood` linked to the GitHub
+  release tag in git checkouts, plain span fallback outside git, never HEAD sha). Hybrid
+  policy: the official React/Vite SPA shell, engine worker,
+  Go SSH WASM/xterm, blog (`scripts/build_blog.py`, still Python) and `brand/` tree remain
+  static assets; a full Blood SPA is gated on blood-web browser capabilities.
 - `mirror_webdist.py` writes its own `robots.txt` (Sitemap → send.cashlessconsumer.in);
   do **not** copy upstream's (it points its Sitemap at getcroc.com).
-- `/app/` croc-bleed identity is applied by `build_site.py` after mirror, never by hand-editing
-  generated `webdist/`: head meta/OG/Twitter + WebApplication JSON-LD, brandbar/CSS/JS, and
+- `/app/` croc-bleed identity is applied by `build_site.py`/`src/sitebuild.blood` after mirror,
+  never by hand-editing generated `webdist/`: head meta/OG/Twitter + WebApplication JSON-LD,
+  brandbar/CSS/JS, and
   the SPA JS bundle (shared site config, product link labels/targets, UI credit links). The
   patched entry bundle is written under a new `index-<sha256[:8]>.js` name and all references
   (including cross-asset imports) are rewritten, so don't pin `index-CTgwbaMc.js` anywhere.
@@ -129,7 +167,7 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 - Pushing a `v*` tag triggers `release.yml` (linux-x64/arm64, macos-arm64, windows-x64 +
   `SHA256SUMS.txt`); `ci.yml` runs on pushes to `main` and on PRs.
 - Tag numbers are **not** chronological: `v0.1.0` is an annotated tag on an older commit
-  (2026-12-31, Windows PATH fix) that is an ancestor of `main`, while `v0.0.6` (2027-01-01)
-  is HEAD and matches `package.blood` version `0.0.6`; `0.0.7` is the ProtectHome config
-  hotfix version. Check
+  (2026-12-31, Windows PATH fix) that is an ancestor of `main`; `v0.0.6` (2027-01-01) was
+  the initial release; `v0.0.7` was the ProtectHome config hotfix; `v0.0.8` is HEAD, the
+  blood-web migration release matching `package.blood` version `0.0.8`. Check
   `git for-each-ref refs/tags` before tagging or bumping the version.

@@ -1,0 +1,423 @@
+namespace croc_bleed
+
+const TEST_LANDING: str = r#"<!doctype html>
+<html lang="en">
+<head>
+  <title>croc-bleed landing fixture</title>
+</head>
+<body>
+  <main id="landing-marker">LANDING-MARKER</main>
+</body>
+</html>
+"#
+
+const TEST_APP_HTML: str = r#"<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="application-name" content="croc web" />
+    <meta name="author" content="Zackary Scholl" />
+    <meta name="keywords" content="croc, encrypted file transfer, secure file sharing, peer-to-peer file transfer, PAKE" />
+    <meta name="description" content="Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc from your browser." />
+    <meta property="og:site_name" content="croc" />
+    <meta property="og:title" content="croc — fast, simple, secure file transfer" />
+    <meta property="og:description" content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc PAKE." />
+    <meta name="twitter:image:alt" content="croc encrypted file transfer between browser and terminal" />
+    <link rel="canonical" href="https://getcroc.com/" />
+    <meta property="og:url" content="https://getcroc.com/" />
+    <meta property="og:image" content="https://getcroc.com/croc.png" />
+    <script type="application/ld+json" data-croc-home="true">
+{"@type":"old"}
+    </script>
+    <title>croc — fast, simple, secure file transfer</title>
+    <script type="module" crossorigin src="/assets/index-oldname.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="/config.js"></script>
+  </body>
+</html>
+"#
+
+/// Old -> new literal pairs the SPA entry bundle rewrite must apply.
+const TEST_BUNDLE_RULES: [(str, str); 14] = [
+    (r#"site:{url:`https://getcroc.com`,name:`croc`,locale:`en_US`,language:`en-US`,authorName:`Zackary Scholl`,authorUrl:`https://schollz.com/`,publisherName:`croc`,projectUrl:`https://infinitedigits.co/croc/`,repositoryUrl:`https://github.com/schollz/croc`,logo:`/croc.png`}"#, r#"site:{url:`https://send.cashlessconsumer.in`,name:`croc-bleed`,locale:`en_US`,language:`en-US`,authorName:`LogicIncZo`,authorUrl:`https://github.com/LogicIncZo`,publisherName:`croc-bleed`,projectUrl:`https://github.com/LogicIncZo/croc-bleed`,repositoryUrl:`https://github.com/LogicIncZo/croc-bleed`,logo:`/brand/mark.svg`}"#),
+    (r#"var dc=`https://infinitedigits.co/croc/`,fc=`https://github.com/schollz/croc`;"#, r#"var dc=`https://logicinczo.github.io/croc-bleed/`,fc=`https://github.com/LogicIncZo/croc-bleed`;"#),
+    (r#"var Bo=`https://github.com/schollz/croc/releases/latest`,Vo=`https://api.github.com/repos/schollz/croc/releases/latest`;"#, r#"var Bo=`https://github.com/LogicIncZo/croc-bleed/releases/latest`,Vo=`https://api.github.com/repos/LogicIncZo/croc-bleed/releases/latest`;"#),
+    (r#"`Install croc`"#, r#"`Get the croc-bleed CLI`"#),
+    (r#"`Download the croc CLI`"#, r#"`Download the croc-bleed CLI`"#),
+    (r#"`Read the croc guide`"#, r#"`Read the croc-bleed docs`"#),
+    (r#"croc docs"#, r#"croc-bleed docs"#),
+    (r#"href:`https://github.com/sponsors/schollz`,target:`_blank`,rel:`noopener noreferrer`,children:`Donate $1`"#, r#"href:`https://github.com/LogicIncZo/croc-bleed`,target:`_blank`,rel:`noopener noreferrer`,children:`croc-bleed on GitHub`"#),
+    (r#"href:`https://github.com/sponsors/schollz`,target:`_blank`,rel:`noopener noreferrer`,children:`schollz`"#, r#"href:`https://github.com/LogicIncZo/croc-bleed`,target:`_blank`,rel:`noopener noreferrer`,children:`LogicIncZo`"#),
+    (r#"href:`https://github.com/sponsors/schollz`,children:`support croc`"#, r#"href:`https://github.com/LogicIncZo/croc-bleed`,children:`support croc-bleed`"#),
+    (r#"Ms=`https://github.com/schollz/croc`"#, r#"Ms=`https://github.com/LogicIncZo/croc-bleed`"#),
+    (r#"sameAs:[`https://github.com/schollz`]"#, r#"sameAs:[`https://github.com/LogicIncZo`]"#),
+    (r#"license:`https://github.com/schollz/croc/blob/main/LICENSE`"#, r#"license:`https://github.com/LogicIncZo/croc-bleed`"#),
+    (r#"name:`croc`,item:`${W}/`"#, r#"name:`croc-bleed`,item:`${W}/`"#),
+]
+
+priv fn fixture_path(base: str, rel: str) -> str {
+    if base.ends_with("/") {
+        "${base}${rel}"
+    } else {
+        "${base}/${rel}"
+    }
+}
+
+priv fn fixture_entry_text() -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("// sitebuild fixture SPA entry\n")
+    for i in 0..TEST_BUNDLE_RULES.len() {
+        out.push_str(TEST_BUNDLE_RULES[i].0)
+        out.push_byte('\n')
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn write_sitebuild_fixture(base: str, entry_text: str, version: str) -> ()
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let site_dir = fixture_path(base, "site")
+    let dist = fixture_path(base, "webdist")
+    let app_dir = fixture_path(dist, "app")
+    let assets_dir = fixture_path(dist, "assets")
+    std.sys.Fs.make_dir_all(site_dir)?
+    std.sys.Fs.make_dir_all(app_dir)?
+    std.sys.Fs.make_dir_all(assets_dir)?
+    std.sys.write_text(fixture_path(site_dir, "index.html"), TEST_LANDING)?
+    std.sys.write_text(fixture_path(app_dir, "index.html"), TEST_APP_HTML)?
+    std.sys.write_text(fixture_path(assets_dir, "index-oldname.js"), entry_text)?
+    std.sys.write_text(
+        fixture_path(assets_dir, "chunk.js"),
+        "export const entry = \"/assets/index-oldname.js\";\n",
+    )?
+    std.sys.write_text(
+        fixture_path(assets_dir, "theme.css"),
+        "/* source /assets/index-oldname.js */\n",
+    )?
+    std.sys.write_text(
+        fixture_path(assets_dir, "meta.json"),
+        "{\"entry\":\"/assets/index-oldname.js\"}\n",
+    )?
+    std.sys.write_text(fixture_path(assets_dir, "keep.js"), "export const keep = true;\n")?
+    std.sys.write_text(
+        fixture_path(app_dir, "legacy.html"),
+        "<script src=\"/assets/index-oldname.js\"></script>\n",
+    )?
+    std.sys.write_text(
+        fixture_path(base, "package.blood"),
+        "Package {\n    name: \"fixture\"\n    version: \"${version}\"\n}\n",
+    )?
+    ()
+}
+
+priv fn collect_tree_files(dir: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.name == "." || e.name == ".." {
+            continue
+        }
+        let p = fixture_path(dir, e.name)
+        match e.kind {
+            .Dir => collect_tree_files(p, mut out)?,
+            .File => out.push(p),
+            _ => (),
+        }
+    }
+}
+
+priv fn tree_snapshot(dir: str) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let files: Vec<str> = []
+    collect_tree_files(dir, mut files)?
+    files.sort()
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    for i in 0..files.len() {
+        let p = files[i]
+        let rel = if p.len() > dir.len() { p[dir.len()..].clone() } else { p.clone() }
+        out.push_str(rel)
+        out.push_byte(0u8)
+        out.push_str(std.sys.Fs.read_text(p)?)
+        out.push_byte(0u8)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn tree_contains_text(dir: str, needle: str) -> Option<str>
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let files: Vec<str> = []
+    collect_tree_files(dir, mut files)?
+    for i in 0..files.len() {
+        let p = files[i]
+        if std.sys.Fs.read_text(p)?.contains(needle) {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+priv fn is_lower_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+}
+
+priv fn assets_entry_name(dist: str) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let assets_dir = fixture_path(dist, "assets")
+    let entries = std.sys.Fs.list(assets_dir)?
+    let found = 0u64
+    let name = ""
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.kind is .File && e.name.starts_with("index-") && e.name.ends_with(".js") {
+            found += 1u64
+            name = e.name.clone()
+        }
+    }
+    assert found == 1u64
+    name
+}
+
+priv fn run_git(root: str, args: [str]) -> str
+    needs { std.sys.Process }
+    fails { std.sys.IoError, std.sys.Nonzero }
+{
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, root)
+    for i in 0..args.len() {
+        std.sys.arg(mut cmd, args[i])
+    }
+    let out = std.sys.Process.run(cmd)?
+    out.stdout.trim().clone()
+}
+
+test "sitebuild fixture output is deterministic and writes no extra files" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-sitebuild-idem")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let dist = fixture_path(root, "webdist")
+        write_sitebuild_fixture(root, fixture_entry_text(), "1.2.3")?
+
+        croc_bleed.sitebuild.build_root(root)?
+        let first = tree_snapshot(dist)?
+        let new_name = assets_entry_name(dist)?
+        assert new_name != "index-oldname.js"
+        assert !std.sys.Fs.exists(fixture_path(dist, "assets/index-oldname.js"))?
+
+        croc_bleed.sitebuild.build_root(root)?
+        let second = tree_snapshot(dist)?
+        assert first == second
+
+        let landing = std.sys.Fs.read_text(fixture_path(dist, "index.html"))?
+        assert landing == TEST_LANDING
+        let default_txt = std.sys.Fs.read_text(fixture_path(dist, "default.txt"))?
+        assert default_txt.contains("croc-bleed — clean-room croc in pure Blood")
+        assert default_txt.contains("https://send.cashlessconsumer.in/")
+        assert default_txt.contains("https://github.com/LogicIncZo/croc-bleed")
+
+        assert std.sys.Fs.exists(fixture_path(dist, "app/index.html"))?
+        assert !std.sys.Fs.exists(fixture_path(dist, ".bw-manifest"))?
+        assert !std.sys.Fs.exists(fixture_path(dist, "_headers"))?
+        assert !std.sys.Fs.exists(fixture_path(dist, "build-manifest.json"))?
+        assert !std.sys.Fs.exists(fixture_path(dist, "sitemap.xml"))?
+        assert !std.sys.Fs.exists(fixture_path(dist, "robots.txt"))?
+    }
+}
+
+test "sitebuild brands app shell and rewrites SPA bundle and cross-asset references" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-sitebuild-brand")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let dist = fixture_path(root, "webdist")
+        write_sitebuild_fixture(root, fixture_entry_text(), "1.2.3")?
+        croc_bleed.sitebuild.build_root(root)?
+
+        let new_name = assets_entry_name(dist)?
+        assert new_name.len() == 17u64
+        assert new_name.starts_with("index-")
+        assert new_name.ends_with(".js")
+        for i in 6u64..14u64 {
+            assert is_lower_hex(new_name.byte(i))
+        }
+        let new_entry = std.sys.Fs.read_text(fixture_path(dist, "assets/${new_name}"))?
+        let digest: [u8; 32] = std.crypto.sha256(std.bytes.of_str(new_entry))
+        let digest_hex = std.enc.hex_32(digest)
+        let short = digest_hex[0u64..8u64].clone()
+        let expected_name = "index-${short}.js"
+        assert new_name == expected_name
+
+        for i in 0..TEST_BUNDLE_RULES.len() {
+            assert new_entry.contains(TEST_BUNDLE_RULES[i].1)
+            assert !new_entry.contains(TEST_BUNDLE_RULES[i].0)
+        }
+        assert !new_entry.contains("site:{url:`https://getcroc.com`")
+        assert !new_entry.contains("https://infinitedigits.co/croc/")
+        assert !new_entry.contains("https://github.com/sponsors/schollz")
+        assert !new_entry.contains("Zackary Scholl")
+
+        let chunk = std.sys.Fs.read_text(fixture_path(dist, "assets/chunk.js"))?
+        assert chunk.contains(new_name)
+        assert !chunk.contains("index-oldname.js")
+        let theme = std.sys.Fs.read_text(fixture_path(dist, "assets/theme.css"))?
+        assert theme.contains(new_name)
+        assert !theme.contains("index-oldname.js")
+        let meta = std.sys.Fs.read_text(fixture_path(dist, "assets/meta.json"))?
+        assert meta.contains(new_name)
+        assert !meta.contains("index-oldname.js")
+        let legacy = std.sys.Fs.read_text(fixture_path(dist, "app/legacy.html"))?
+        assert legacy.contains(new_name)
+        assert !legacy.contains("index-oldname.js")
+        let keep = std.sys.Fs.read_text(fixture_path(dist, "assets/keep.js"))?
+        assert keep == "export const keep = true;\n"
+
+        let dangling = tree_contains_text(dist, "index-oldname.js")?
+        assert dangling is .None
+
+        let app = std.sys.Fs.read_text(fixture_path(dist, "app/index.html"))?
+        assert app.contains("id=\"cb-brandbar\"")
+        assert app.contains("id=\"croc-bleed-brand-css\"")
+        assert app.contains("id=\"croc-bleed-brand-js\"")
+        assert app.contains("src=\"/assets/${new_name}\"")
+        assert app.contains("src=\"/config.js\"")
+        assert !app.contains("index-oldname.js")
+        assert !app.contains("https://getcroc.com")
+        assert !app.contains("content=\"croc web\"")
+        assert !app.contains("Zackary Scholl")
+        assert app.contains("<title>croc-bleed — send and receive files</title>")
+        assert app.contains("<meta name=\"application-name\" content=\"croc-bleed\" />")
+        assert app.contains("<meta name=\"author\" content=\"LogicIncZo\" />")
+        assert app.contains("content=\"croc-bleed, croc protocol, encrypted file transfer, secure file sharing, PAKE\"")
+        assert app.contains("content=\"Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc-bleed from your browser.\"")
+        assert app.contains("property=\"og:site_name\" content=\"croc-bleed\"")
+        assert app.contains("content=\"croc-bleed — fast, simple, secure file transfer\"")
+        assert app.contains("content=\"Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc-bleed (SPAKE2 v2).\"")
+        assert app.contains("content=\"croc-bleed encrypted file transfer between browser and terminal\"")
+        assert app.contains("href=\"https://send.cashlessconsumer.in/app/\"")
+        assert app.contains("content=\"https://send.cashlessconsumer.in/app/\"")
+        assert app.contains("content=\"https://send.cashlessconsumer.in/brand/og.png\"")
+        assert app.contains("https://send.cashlessconsumer.in/app/#application")
+        assert app.contains("\"alternateName\": \"croc-bleed web\"")
+        assert !app.contains("{\"@type\":\"old\"}")
+        assert app.contains("<link rel=\"icon\" href=\"/brand/favicon.svg\" type=\"image/svg+xml\">")
+        assert app.contains("title=\"Post-quantum key exchange is not supported yet\">SPAKE2 · no PQC yet")
+    }
+}
+
+test "sitebuild version chip falls back to package version outside git" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-sitebuild-fallback")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let dist = fixture_path(root, "webdist")
+        write_sitebuild_fixture(root, fixture_entry_text(), "1.2.3")?
+        croc_bleed.sitebuild.build_root(root)?
+
+        let app = std.sys.Fs.read_text(fixture_path(dist, "app/index.html"))?
+        assert app.contains("<span class=\"cb-ver\" title=\"croc-bleed source v1.2.3\">v1.2.3</span>")
+        assert !app.contains("class=\"cb-ver\" href=")
+        assert !app.contains("github.com/LogicIncZo/croc-bleed/tree/")
+        assert !app.contains("github.com/LogicIncZo/croc-bleed/releases/tag/")
+        assert !app.contains("v0.0.7")
+    }
+}
+
+test "sitebuild version chip links matching release tag in a repo without HEAD sha" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-sitebuild-git")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let dist = fixture_path(root, "webdist")
+        write_sitebuild_fixture(root, fixture_entry_text(), "9.9.9")?
+
+        let _ = run_git(root, ["init", "-q"])?
+        let _ = run_git(root, ["add", "-A"])?
+        let _ = run_git(
+            root,
+            ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "fixture"],
+        )?
+        let _ = run_git(root, ["tag", "v9.9.9"])?
+        let full = run_git(root, ["rev-parse", "HEAD"])?
+        let short = run_git(root, ["rev-parse", "--short", "HEAD"])?
+        assert full.len() == 40u64
+        assert short.len() >= 4u64
+
+        croc_bleed.sitebuild.build_root(root)?
+
+        let app = std.sys.Fs.read_text(fixture_path(dist, "app/index.html"))?
+        assert app.contains("<a class=\"cb-ver\" href=\"https://github.com/LogicIncZo/croc-bleed/releases/tag/v9.9.9\" target=\"_blank\" rel=\"noopener\" title=\"croc-bleed source v9.9.9\">v9.9.9</a>")
+        assert !app.contains(full)
+        assert !app.contains(short)
+        assert !app.contains("github.com/LogicIncZo/croc-bleed/tree/")
+    }
+}
+
+test "sitebuild version chip uses package version over stale HEAD tag in a repo" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-sitebuild-pretag")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let dist = fixture_path(root, "webdist")
+        write_sitebuild_fixture(root, fixture_entry_text(), "1.2.3")?
+
+        let _ = run_git(root, ["init", "-q"])?
+        let _ = run_git(root, ["add", "-A"])?
+        let _ = run_git(
+            root,
+            ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "fixture"],
+        )?
+        let _ = run_git(root, ["tag", "v9.9.9"])?
+        let full = run_git(root, ["rev-parse", "HEAD"])?
+        let short = run_git(root, ["rev-parse", "--short", "HEAD"])?
+        assert full.len() == 40u64
+        assert short.len() >= 4u64
+
+        croc_bleed.sitebuild.build_root(root)?
+
+        let app = std.sys.Fs.read_text(fixture_path(dist, "app/index.html"))?
+        assert app.contains("<a class=\"cb-ver\" href=\"https://github.com/LogicIncZo/croc-bleed/releases/tag/v1.2.3\" target=\"_blank\" rel=\"noopener\" title=\"croc-bleed source v1.2.3\">v1.2.3</a>")
+        assert !app.contains("v9.9.9")
+        assert !app.contains(full)
+        assert !app.contains(short)
+        assert !app.contains("github.com/LogicIncZo/croc-bleed/tree/")
+    }
+}
+
+test "sitebuild rejects missing bundle literal without modifying outputs" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-sitebuild-fail")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let dist = fixture_path(root, "webdist")
+        let bad_entry = fixture_entry_text().replace(TEST_BUNDLE_RULES[13].0, "")
+        write_sitebuild_fixture(root, bad_entry, "1.2.3")?
+        let before = tree_snapshot(dist)?
+
+        let err = try {
+            croc_bleed.sitebuild.build_root(root)?
+            ""
+        } catch {
+            croc_bleed.sitebuild.SiteBuildError { message } => message,
+            std.sys.IoError { .. } => "unexpected io error",
+            std.Malformed { .. } => "unexpected malformed",
+        }
+        assert err.contains("SPA bundle patch target not found")
+        assert err.contains("SPA blog JSON-LD breadcrumb root")
+        let after = tree_snapshot(dist)?
+        assert before == after
+        assert std.sys.Fs.exists(fixture_path(dist, "assets/index-oldname.js"))?
+        assert !std.sys.Fs.exists(fixture_path(dist, "index.html"))?
+        let app = std.sys.Fs.read_text(fixture_path(dist, "app/index.html"))?
+        assert app == TEST_APP_HTML
+    }
+}
