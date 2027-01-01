@@ -98,54 +98,48 @@ croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.b
 
 ## Verified
 
-- `blood check`, `blood test` (37 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
+- `blood check`, `blood test` (46 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
   SIEC255 and P-384), `blood lint` (0 findings), `blood build`.
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
   small text, and empty file) in all three directions: official → Blood, Blood → official,
   Blood → Blood, using a Blood-hosted relay.
-- Web client: browser ↔ CLI interoperates in **both directions** through the Blood relay +
-  `/ws` bridge, byte-exact (200 KB random): CLI → browser (review card → accept → download)
-  and browser → CLI, plus official `croc` (`--transport relay`) → browser. Reproduce with
-  `python3 scripts/e2e_web_cli.py` (headless Chromium via Playwright). The SPA's accept step
-  is a real user action; for headless runs the script also stubs `showDirectoryPicker` so
-  the SPA uses its automatic-download fallback instead of the native folder picker.
+- Full end-to-end matrix passes (`scripts/e2e_web_cli.py`, headless Chromium via Playwright,
+  SHA-256 verified): CLI → browser 200 KiB (multi-channel) and 4 KiB (single channel),
+  browser → CLI 200 KiB, official `croc` (`--transport relay`) → browser, CLI ↔ CLI
+  croc-bleed, CLI bleed → official croc and official croc → bleed. The SPA's accept step is
+  a real user action; for headless runs the script stubs `showDirectoryPicker` so the SPA
+  uses its automatic-download fallback instead of the native folder picker.
   CI installs Playwright + Chromium and runs this E2E after the build.
 
 ## Benchmarks
 
 `python3 scripts/bench.py --bleed ./croc-bleed --croc /path/to/croc local` (32 MiB random
-file, 3 runs per combo) and `... tunnel --relay 127.0.0.2:9009` (8 MiB, relay on a
-hypervm.sh VM through an SSH tunnel). Local run, 2027-01-01, shared 1-core container:
+file, 3 runs per combo). Localhost, 2027-01-01, shared container (optimized build: Montgomery
+EC arithmetic, parallel/adaptive data channels, streaming I/O):
 
-| relay | clients (both ends) | big-file throughput (avg) | 4 KiB transfer |
-|-------|---------------------|---------------------------|----------------|
-| croc-bleed | croc-bleed | ~89 MB/s | ~218 ms |
-| croc-bleed | official croc | ~113 MB/s | ~169 ms |
-| official croc | croc-bleed | ~120 MB/s | ~167 ms |
-| official croc | official croc | ~90 MB/s | ~68 ms |
-
-Throughput was noisy (~68–147 MB/s across runs) on the shared host; the stable signals are
-the 4 KiB latency (official croc clients fastest at ~68 ms) and that both relays and both
-clients land in the same ballpark. Over the hypervm.sh SSH tunnel both client pairs were
-tunnel-bound (~3.1–3.3 MB/s; ~1.6–1.9 s per small transfer, dominated by tunnel RTT).
-Full browser ↔ CLI E2E also passes with the relay on the remote VM through the tunnel
-(`scripts/e2e_web_cli.py --external-relay 127.0.0.2:9009`).
+| relay | clients (both ends) | 32 MiB throughput (avg) | 4 KiB transfer |
+|-------|---------------------|-------------------------|----------------|
+| croc-bleed | croc-bleed | **190 MB/s** | 66 ms |
+| croc-bleed | official croc | 190 MB/s | 117 ms |
+| official croc | croc-bleed | **191 MB/s** | 66 ms |
+| official croc | official croc | 100 MB/s | 66 ms |
 
 ### 128 MiB transfer & peak RSS (`VmHWM`)
 
-Localhost 128 MiB random file, 3.2× throughput advantage for croc-bleed:
+Localhost 128 MiB random file, both directions byte-exact:
 
 | stack (relay / clients) | time | throughput | sender RSS | receiver RSS | relay RSS |
 |---|---|---|---|---|---|
-| croc-bleed / croc-bleed | 0.8 s | 162 MB/s | 133 MB | 133 MB | 5 MB |
+| croc-bleed / croc-bleed (streaming) | 0.39–0.51 s | **250–327 MB/s** | **15.7 MB** | **14.5–17.7 MB** | **8.9 MB** |
 | official / official | 2.5 s | 50 MB/s | 84 MB | 62 MB | 47 MB |
 
 Remote hypervm.sh VM relay through an SSH tunnel (~3 MB/s tunnel ceiling), 128 MiB
-byte-exact (sha256 verified): croc-bleed sender 134 MB, croc-bleed receiver 133 MB,
-**croc-bleed relay 155 MB** (outbox accumulates the whole file under slow-peer
-backpressure — a known scaling issue), official croc relay 20–25 MB. Official croc
-clients over the tunneled relay hit a 5 s `local discovery failed: i/o timeout`
-on their LAN-discovery probe; they work fine against a directly reachable relay.
+byte-exact (sha256 verified): with the bounded relay outbox (2 MiB) the relay stayed
+17–20 MB even when the receiver was slower than the sender (was 155 MB before the fix).
+Full browser ↔ CLI E2E also passes with the relay on the remote VM through the tunnel
+(`scripts/e2e_web_cli.py --external-relay 127.0.0.2:9009`). Official croc clients over
+the tunneled relay hit a 5 s `local discovery failed: i/o timeout` on their LAN-discovery
+probe; they work fine against a directly reachable relay.
 
 ## Limitations
 
@@ -157,4 +151,4 @@ on their LAN-discovery probe; they work fine against a directly reachable relay.
 - Advertises no extra `pake.Features`, so official v11.7.5 peers downgrade to this subset.
   Official peers forced to `--pake pq` or `--confirm` cannot interoperate.
 - Relay peer address is reported as `127.0.0.1:0` (Blood's `std.sys.Net` has no remote-peer API).
-- Files are buffered in memory during send/receive; `--relay` parses `host:port`, not bracketed IPv6.
+- Files are streamed from/to disk in 32 KiB chunks (sender/receiver peak RSS ~15–18 MB for a 128 MiB transfer); `--relay` parses `host:port`, not bracketed IPv6.

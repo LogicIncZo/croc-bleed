@@ -139,6 +139,51 @@ def case_web_to_cli(pg, bin_path: str, relay: str, work: Path, src: Path) -> boo
     return ok
 
 
+def _recv_cmd(kind, bleed_bin, croc_bin, relay, code):
+    if kind == "bleed":
+        return [bleed_bin, "receive", "--relay", relay, "--pass", "pass123", code]
+    return [croc_bin, "--relay", relay, "--pass", "pass123", "--yes", code]
+
+
+def _send_cmd(kind, bleed_bin, croc_bin, relay, code, src):
+    if kind == "bleed":
+        return [bleed_bin, "send", "--relay", relay, "--pass", "pass123", "--code", code, str(src)]
+    return [croc_bin, "--relay", relay, "--pass", "pass123", "--yes", "send", "--code", code,
+            "--no-local", str(src)]
+
+
+def case_cli_cli(recv_kind, send_kind, bleed_bin, croc_bin, relay, work, src):
+    """CLI -> CLI transfer between bleed and/or official croc binaries."""
+    code = make_code()
+    outdir = work / ("cli_" + code)
+    outdir.mkdir(parents=True, exist_ok=True)
+    recv = subprocess.Popen(_recv_cmd(recv_kind, bleed_bin, croc_bin, relay, code),
+                            cwd=str(outdir), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.35)
+    try:
+        snd = subprocess.run(_send_cmd(send_kind, bleed_bin, croc_bin, relay, code, src),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        recv.kill(); recv.communicate()
+        print("  sender timed out", flush=True)
+        return False
+    try:
+        out, _ = recv.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        recv.kill(); out, _ = recv.communicate()
+        print("  receiver timed out", flush=True)
+        return False
+    got = outdir / src.name
+    ok = (recv.returncode == 0 and snd.returncode == 0 and got.exists()
+          and sha256(got) == sha256(src))
+    if not ok:
+        print(f"  sender rc={snd.returncode} receiver rc={recv.returncode} "
+              f"out={(snd.stdout or '')[-80:]}", flush=True)
+    return ok
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=str(ROOT / "croc-bleed"))
@@ -200,6 +245,8 @@ def main() -> int:
             return 1
         src = work / "e2e-payload.bin"
         src.write_bytes(os.urandom(200 * 1024))
+        small = work / "e2e-small.bin"
+        small.write_bytes(os.urandom(4096))
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
@@ -212,10 +259,12 @@ def main() -> int:
                 "{ value: undefined, configurable: true });")
             page._url = url  # attach for helpers
 
-            for name, fn in (("CLI -> browser (200 KiB)", case_cli_to_web),
-                             ("browser -> CLI (200 KiB)", case_web_to_cli)):
+            for name, fn, payload in (
+                    ("CLI -> browser (200 KiB)", case_cli_to_web, src),
+                    ("CLI -> browser (4 KiB, single channel)", case_cli_to_web, small),
+                    ("browser -> CLI (200 KiB)", case_web_to_cli, src)):
                 try:
-                    ok = fn(page, bin_path, relay, work, src)
+                    ok = fn(page, bin_path, relay, work, payload)
                 except Exception as e:
                     print(f"FAIL: {name} :: {type(e).__name__}: {str(e)[:120]}", flush=True)
                     ok = False
@@ -249,6 +298,21 @@ def main() -> int:
                 print(("PASS: " if ok else "FAIL: ") + "official croc -> browser (--transport relay)", flush=True)
                 results.append(ok)
             ctx.close(); browser.close()
+
+        cli_cases = [("CLI <- CLI bleed (200 KiB)", "bleed", "bleed")]
+        if croc_bin and Path(croc_bin).exists():
+            cli_cases += [
+                ("CLI bleed -> official croc (200 KiB)", "croc", "bleed"),
+                ("CLI official croc -> bleed (200 KiB)", "bleed", "croc"),
+            ]
+        for name, rk, sk in cli_cases:
+            try:
+                ok = case_cli_cli(rk, sk, bin_path, croc_bin, relay, work, src)
+            except Exception as e:
+                print(f"FAIL: {name} :: {type(e).__name__}: {str(e)[:120]}", flush=True)
+                ok = False
+            print(("PASS: " if ok else "FAIL: ") + name, flush=True)
+            results.append(ok)
     finally:
         for p in (web_p, relay_p):
             if p is not None:

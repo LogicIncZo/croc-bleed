@@ -28,38 +28,45 @@ sender.
 **Verified:** same 128 MiB hypervm tunnel transfer with the fix: sha256
 matched, sender 49 s, **relay peak 20,004 kB (~19.5 MB)**, down from 159,152 kB.
 
-### P2 — Small-transfer latency ~2.5–3× official croc (OPEN)
+### P2 — Small-transfer latency ~2.5–3× official croc (FIXED)
 
 **Symptom:** 4 KiB end-to-end transfer: 167–218 ms for croc-bleed clients vs
-~68 ms for official croc clients (consistent across runs, localhost).
+~68 ms for official croc clients.
 
-**Suspected cause:** pure-Blood SPAKE2 P-384 bigint/scalar multiplication
-(`src/bigint.blood`, `src/ec.blood`) and extra round trips in
-`sender_handshake`/`receiver_handshake`. Not yet profiled.
+**Cause (instrumented milestones, not sampling):** pure-Blood EC scalar
+multiplication on P-384/SIEC255, four data-channel PAKE handshakes opened
+sequentially, and single-threaded relay PAKE handling.
 
-**Next step:** `blood profile` on a single small transfer once `perf` or
-`libprof.so` is available (neither is installed on the test host); compare
-handshake milestone timings (croc `--debug` reports `peer-pake-complete`,
-`transport-ready`).
+**Fix:** CIOS Montgomery multiplication (`bigint.Mont`, Jacobian coordinates in
+`ec.blood`), parallel data-channel dials (`fork` + PoolTasks), relay handshake
+PAKE on the task pool, adaptive channel count (1 channel for small files,
+sequential fast path skipping the pool), early/speculative data channel open.
 
-### P3 — Whole-file buffering in sender and receiver (OPEN, architectural)
+**Verified:** 4 KiB transfer 218 ms -> 66 ms (official croc 66 ms in the same
+harness, parity); sender protocol wall ~36 ms; 32 MiB throughput 190-191 MB/s
+vs official 100 MB/s.
+
+### P3 — Whole-file buffering in sender and receiver (FIXED)
 
 **Symptom:** 128 MiB transfer → ~133 MB peak RSS in both sender and receiver;
 official croc used 84 MB (sender) / 62 MB (receiver).
 
-**Cause:** `src/client.blood` reads each input file whole (`Fs.read`) and
-buffers received chunks in a `PreparedFile`/sink map before writing.
+**Cause:** `src/client.blood` read each input file whole and buffered received
+chunks in memory before writing.
 
-**Impact:** memory scales linearly with file size; README documents this as a
-limitation. Fixing properly needs streaming reads and direct-to-disk chunk
-writes (with path traversal checks preserved) — significant work.
+**Fix:** streaming send (64 KiB streaming XXH64 for fileinfo, 32 KiB `pread`
+chunks) and streaming receive (chunks written to a temp file via `pwrite`;
+contiguous reorder buffer batches ~256 KiB writes; streaming hash re-read
+before atomic rename; temp cleaned on error).
 
-### P4 — No transfer throughput advantage on small/medium files (OBSERVED)
+**Verified:** 128 MiB transfer sha256 match, 250-327 MB/s, sender RSS 15.7 MB,
+receiver RSS 14.5-17.7 MB, relay 8.9 MB (official croc: 50 MB/s, 84/62 MB).
 
-32 MiB localhost runs were noisy (~68–147 MB/s for every combo), so no
-throughput winner could be established at that size. On 128 MiB localhost,
-croc-bleed was 3.2× faster (162 MB/s vs 50 MB/s); over a 3 MB/s SSH tunnel
-both were tunnel-bound (~2.7 MB/s).
+### P4 — Throughput (RESOLVED)
+
+32 MiB localhost: croc-bleed 190-191 MB/s vs official croc 100 MB/s (~1.9x).
+128 MiB localhost: 250-327 MB/s vs 50 MB/s (~5x). Over a 3 MB/s SSH tunnel both
+pairs are tunnel-bound (~2.7-3 MB/s); the relay stays bounded at 2 MiB outbox.
 
 ## Non-issues / external constraints
 
