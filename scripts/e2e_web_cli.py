@@ -150,8 +150,12 @@ def main() -> int:
     ap.add_argument("--relay-ports", default="9009,9010,9011,9012,9013",
                     help="control+data ports the web bridge may dial (with --external-relay)")
     args = ap.parse_args()
+    # Transfer subprocesses run with cwd set to temp dirs, so relative binary
+    # paths must be resolved before use.
+    bin_path = str(Path(args.bin).resolve())
+    croc_bin = str(Path(args.croc_bin).resolve()) if args.croc_bin else None
 
-    if not Path(args.bin).exists():
+    if not Path(bin_path).exists():
         print(f"binary not found: {args.bin} (build with: blood build croc_bleed.main -o croc-bleed)")
         return 2
     try:
@@ -180,11 +184,11 @@ def main() -> int:
         relay = f"127.0.0.1:{base}"
         allow_ports = f"{base},{data_ports}"
         relay_p = subprocess.Popen(
-            [args.bin, "relay", "--bind", "127.0.0.1", "--port", str(base),
+            [bin_path, "relay", "--bind", "127.0.0.1", "--port", str(base),
              "--data-ports", data_ports, "--pass", "pass123"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     web_p = subprocess.Popen(
-        [args.bin, "web", "--bind", f"127.0.0.1:{web_port}", "--public", f"localhost:{web_port}",
+        [bin_path, "web", "--bind", f"127.0.0.1:{web_port}", "--public", f"localhost:{web_port}",
          "--relay-host", relay_host, "--relay-port", str(relay_port_num),
          "--ports", allow_ports, "--pass", "pass123",
          "--dist", str(ROOT / "webdist")],
@@ -211,21 +215,21 @@ def main() -> int:
             for name, fn in (("CLI -> browser (200 KiB)", case_cli_to_web),
                              ("browser -> CLI (200 KiB)", case_web_to_cli)):
                 try:
-                    ok = fn(page, args.bin, relay, work, src)
+                    ok = fn(page, bin_path, relay, work, src)
                 except Exception as e:
                     print(f"FAIL: {name} :: {type(e).__name__}: {str(e)[:120]}", flush=True)
                     ok = False
                 print(("PASS: " if ok else "FAIL: ") + name, flush=True)
                 results.append(ok)
 
-            if args.croc_bin and Path(args.croc_bin).exists():
+            if croc_bin and Path(croc_bin).exists():
                 # Official GO sender defaults to transport=auto whose local-relay
                 # offers are unreachable through the bridge allowlist; force relay.
                 try:
                     code = make_code()
                     open_receive(page, url, code)
                     snd = subprocess.Popen(
-                        [args.croc_bin, "--relay", relay, "--pass", "pass123", "--yes",
+                        [croc_bin, "--relay", relay, "--pass", "pass123", "--yes",
                          "send", "--code", code, "--transport", "relay", str(src)],
                         cwd=str(work), stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
