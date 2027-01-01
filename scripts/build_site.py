@@ -12,6 +12,8 @@ Run after scripts/mirror_webdist.py and scripts/build_blog.py.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import shutil
 import sys
@@ -83,7 +85,7 @@ BRAND_BAR = """<div id="cb-brandbar">
         <a class="cb-logo" href="/"><img src="/brand/mark.svg" alt=""><span>croc<span class="cb-bleed">-bleed</span></span></a>
         <span class="cb-tag">clean-room croc in pure Blood</span>
         <span class="cb-pqc" title="Post-quantum key exchange is not supported yet">SPAKE2 · no PQC yet</span>
-        <nav><a href="/">Home</a><a href="/blog/">Blog</a><a href="https://logicinczo.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a><a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a></nav>
+        <nav><a href="/">Home</a><a href="/blog/">Blog</a><a href="https://logicinczo.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a></nav>
       </div>
     </div>"""
 
@@ -141,6 +143,53 @@ BRAND_JS = """<script id="croc-bleed-brand-js">
 </script>"""
 
 
+APP_JSON_LD = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "@id": f"{SITE}/app/#application",
+    "name": "croc-bleed",
+    "alternateName": "croc-bleed web",
+    "url": f"{SITE}/app/",
+    "description": (
+        "End-to-end encrypted file transfer between browsers and the croc-bleed CLI. "
+        "A clean-room implementation of the croc v11.7.5 protocol in Blood, using "
+        "classical SPAKE2 v2; post-quantum key exchange is not supported yet."
+    ),
+    "image": f"{SITE}/brand/og.png",
+    "applicationCategory": "UtilitiesApplication",
+    "applicationSubCategory": "File transfer",
+    "operatingSystem": "Any",
+    "browserRequirements": "Requires a modern web browser with WebAssembly and WebSocket support.",
+    "isAccessibleForFree": True,
+    "offers": {
+        "@type": "Offer",
+        "price": 0,
+        "priceCurrency": "USD",
+    },
+    "downloadUrl": "https://github.com/LogicIncZo/croc-bleed/releases",
+    "softwareHelp": "https://logicinczo.github.io/croc-bleed/",
+    "license": "https://github.com/LogicIncZo/croc-bleed",
+    "featureList": [
+        "End-to-end encryption using password-authenticated key exchange (SPAKE2 v2)",
+        "Real-time relay transfers without port forwarding",
+        "Browser and native croc-bleed CLI interoperability",
+        "No accounts and no server-side file storage",
+    ],
+    "subjectOf": {
+        "@type": "SoftwareSourceCode",
+        "name": "croc-bleed source code",
+        "codeRepository": "https://github.com/LogicIncZo/croc-bleed",
+        "license": "https://github.com/LogicIncZo/croc-bleed",
+        "programmingLanguage": ["Blood", "TypeScript"],
+    },
+    "author": {
+        "@type": "Organization",
+        "name": "LogicIncZo",
+        "url": "https://github.com/LogicIncZo",
+    },
+}
+
+
 def patch_app_index(path: Path) -> None:
     html = path.read_text(encoding="utf-8")
     orig = html
@@ -155,6 +204,42 @@ def patch_app_index(path: Path) -> None:
     head = head.replace('content="https://getcroc.com/"', f'content="{SITE}/app/"')
     head = head.replace('https://getcroc.com/croc.png', f'{SITE}/brand/og.png')
     head = head.replace('content="croc"', 'content="croc-bleed"')
+    for old, new in (
+        ('content="Zackary Scholl"', 'content="LogicIncZo"'),
+        (
+            'content="croc, encrypted file transfer, secure file sharing, peer-to-peer file transfer, PAKE"',
+            'content="croc-bleed, croc protocol, encrypted file transfer, secure file sharing, PAKE"',
+        ),
+        (
+            'content="Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc from your browser."',
+            'content="Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc-bleed from your browser."',
+        ),
+        (
+            'content="croc — fast, simple, secure file transfer"',
+            'content="croc-bleed — fast, simple, secure file transfer"',
+        ),
+        (
+            'content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc PAKE."',
+            'content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc-bleed (SPAKE2 v2)."',
+        ),
+        (
+            'content="croc encrypted file transfer between browser and terminal"',
+            'content="croc-bleed encrypted file transfer between browser and terminal"',
+        ),
+    ):
+        head = head.replace(old, new)
+    ld_block = (
+        '<script type="application/ld+json" data-croc-home="true">\n'
+        + json.dumps(APP_JSON_LD, indent=2)
+        + "\n    </script>"
+    )
+    head = re.sub(
+        r'<script type="application/ld\+json" data-croc-home="true">.*?</script>',
+        lambda _: ld_block,
+        head,
+        count=1,
+        flags=re.S,
+    )
     if '<link rel="icon" href="/brand/favicon.svg"' not in head:
         head += '    <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">\n  '
     if 'id="croc-bleed-brand-css"' in head:
@@ -173,6 +258,121 @@ def patch_app_index(path: Path) -> None:
         path.write_text(html, encoding="utf-8")
 
 
+def _replace_bundle_literal(text: str, old: str, new: str, label: str) -> str:
+    if old in text:
+        return text.replace(old, new)
+    if new in text:
+        return text
+    raise SystemExit(f"SPA bundle patch target not found: {label}")
+
+
+def patch_app_assets(dist: Path) -> None:
+    app_index = dist / "app" / "index.html"
+    assets = dist / "assets"
+    html = app_index.read_text(encoding="utf-8")
+    m = re.search(r"/assets/(index-[A-Za-z0-9_-]+\.js)", html)
+    if not m:
+        raise SystemExit("no /assets/index-*.js entry bundle referenced from webdist/app/index.html")
+    old_name = m.group(1)
+    entry = assets / old_name
+    if not entry.is_file():
+        raise SystemExit(f"missing entry bundle {entry}")
+    text = entry.read_text(encoding="utf-8")
+
+    text = _replace_bundle_literal(
+        text,
+        "site:{url:`https://getcroc.com`,name:`croc`,locale:`en_US`,language:`en-US`,"
+        "authorName:`Zackary Scholl`,authorUrl:`https://schollz.com/`,publisherName:`croc`,"
+        "projectUrl:`https://infinitedigits.co/croc/`,repositoryUrl:`https://github.com/schollz/croc`,"
+        "logo:`/croc.png`}",
+        "site:{url:`https://send.cashlessconsumer.in`,name:`croc-bleed`,locale:`en_US`,language:`en-US`,"
+        "authorName:`LogicIncZo`,authorUrl:`https://github.com/LogicIncZo`,publisherName:`croc-bleed`,"
+        "projectUrl:`https://github.com/LogicIncZo/croc-bleed`,repositoryUrl:`https://github.com/LogicIncZo/croc-bleed`,"
+        "logo:`/brand/mark.svg`}",
+        "shared SPA site config",
+    )
+    text = _replace_bundle_literal(
+        text,
+        "var dc=`https://infinitedigits.co/croc/`,fc=`https://github.com/schollz/croc`;",
+        "var dc=`https://logicinczo.github.io/croc-bleed/`,fc=`https://github.com/LogicIncZo/croc-bleed`;",
+        "transfer link targets",
+    )
+    text = _replace_bundle_literal(
+        text,
+        "var Bo=`https://github.com/schollz/croc/releases/latest`,"
+        "Vo=`https://api.github.com/repos/schollz/croc/releases/latest`;",
+        "var Bo=`https://github.com/LogicIncZo/croc-bleed/releases/latest`,"
+        "Vo=`https://api.github.com/repos/LogicIncZo/croc-bleed/releases/latest`;",
+        "CLI release endpoints",
+    )
+    for old, new, label in (
+        ("`Install croc`", "`Get the croc-bleed CLI`", "Install croc label"),
+        ("`Download the croc CLI`", "`Download the croc-bleed CLI`", "Download the croc CLI label"),
+        ("`Read the croc guide`", "`Read the croc-bleed docs`", "Read the croc guide label"),
+        ("croc docs", "croc-bleed docs", "croc docs UI literals"),
+        (
+            "href:`https://github.com/sponsors/schollz`,target:`_blank`,rel:`noopener noreferrer`,"
+            "children:`Donate $1`",
+            "href:`https://github.com/LogicIncZo/croc-bleed`,target:`_blank`,rel:`noopener noreferrer`,"
+            "children:`croc-bleed on GitHub`",
+            "donation banner link",
+        ),
+        (
+            "href:`https://github.com/sponsors/schollz`,target:`_blank`,rel:`noopener noreferrer`,"
+            "children:`schollz`",
+            "href:`https://github.com/LogicIncZo/croc-bleed`,target:`_blank`,rel:`noopener noreferrer`,"
+            "children:`LogicIncZo`",
+            "site footer author link",
+        ),
+        (
+            "href:`https://github.com/sponsors/schollz`,children:`support croc`",
+            "href:`https://github.com/LogicIncZo/croc-bleed`,children:`support croc-bleed`",
+            "blog footer support link",
+        ),
+        (
+            "Ms=`https://github.com/schollz/croc`",
+            "Ms=`https://github.com/LogicIncZo/croc-bleed`",
+            "site footer GitHub link",
+        ),
+        (
+            "sameAs:[`https://github.com/schollz`]",
+            "sameAs:[`https://github.com/LogicIncZo`]",
+            "SPA blog author sameAs",
+        ),
+        (
+            "license:`https://github.com/schollz/croc/blob/main/LICENSE`",
+            "license:`https://github.com/LogicIncZo/croc-bleed`",
+            "SPA blog JSON-LD license",
+        ),
+        (
+            "name:`croc`,item:`${W}/`",
+            "name:`croc-bleed`,item:`${W}/`",
+            "SPA blog JSON-LD breadcrumb root",
+        ),
+    ):
+        text = _replace_bundle_literal(text, old, new, label)
+
+    data = text.encode("utf-8")
+    new_name = f"index-{hashlib.sha256(data).hexdigest()[:8]}.js"
+    new_path = assets / new_name
+    if new_name != old_name:
+        for base in (dist / "app", dist / "assets"):
+            for p in base.rglob("*"):
+                if p.is_file() and p.suffix in (".html", ".js", ".css", ".json"):
+                    s = p.read_text(encoding="utf-8")
+                    if old_name in s:
+                        p.write_text(s.replace(old_name, new_name), encoding="utf-8")
+        new_path.write_bytes(data)
+        entry.unlink()
+        for base in (dist / "app", dist / "assets"):
+            for p in base.rglob("*"):
+                if p.is_file() and p.suffix in (".html", ".js", ".css", ".json"):
+                    if old_name in p.read_text(encoding="utf-8"):
+                        raise SystemExit(f"dangling reference to {old_name} in {p}")
+    elif data != entry.read_bytes():
+        new_path.write_bytes(data)
+
+
 def main() -> int:
     src = ROOT / "site" / "index.html"
     if not src.is_file():
@@ -181,8 +381,9 @@ def main() -> int:
         raise SystemExit("missing webdist/app/index.html (run scripts/mirror_webdist.py first)")
     shutil.copyfile(src, DIST / "index.html")
     patch_app_index(DIST / "app" / "index.html")
+    patch_app_assets(DIST)
     (DIST / "default.txt").write_text(DEFAULT_TXT, encoding="utf-8")
-    print("wrote webdist/index.html (brand landing), rebranded webdist/app/index.html, wrote default.txt")
+    print("wrote webdist/index.html (brand landing), rebranded webdist/app/index.html + SPA bundle, wrote default.txt")
     return 0
 
 

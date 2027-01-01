@@ -1,12 +1,12 @@
 ---
-title: Introducing croc-bleed: a croc written in Blood
+title: Introducing croc-bleed: the croc protocol in Blood
 slug: hello-croc-bleed
 date: 2026-12-31
 tag: announcement
 summary: A clean-room implementation of the croc v11 file-transfer protocol, written end to end in Blood — relay, CLI, and web client server, verified byte-for-byte against the official binary.
 ---
 
-There is a new way to run croc on the open web: **croc-bleed** is a clean-room implementation of
+There is a new way to run croc-compatible transfers on the open web: **croc-bleed** is a clean-room implementation of
 the croc v11.7.5 wire protocol, written entirely in [Blood](https://github.com/anomalyco/blood) — the
 new native-compiling systems language from Anomaly. No Go, no WebAssembly engine, no C crypto
 bindings: one small native binary for the relay, the CLI, and the web server.
@@ -16,8 +16,8 @@ bindings: one small native binary for the relay, the CLI, and the web server.
 The original [croc](https://getcroc.com/) by Zack Scholl is excellent software, and it already
 does the hard part: an end-to-end encrypted file transfer that works between any two machines
 with a three-word code. Its [protocol](https://github.com/schollz/croc) is documented, pragmatic,
-and small enough to study. croc-bleed exists to answer a narrower question: **what does croc look
-like rebuilt from scratch in Blood?**
+and small enough to study. croc-bleed exists to answer a narrower question: **what does a
+clean-room croc-compatible implementation look like rebuilt from scratch in Blood?**
 
 That means implementing the cryptography and networking in a language whose standard library
 already provides X25519, SHA-2, AES-GCM, ChaCha20-Poly1305, HKDF, PBKDF2, scrypt, XXH64, raw
@@ -41,7 +41,7 @@ Post-quantum key exchange is **not supported yet**.
 
 ## How it was checked
 
-- `blood check`, `blood test` (37 tests), `blood lint`, `blood build`.
+- `blood check`, `blood test` (46 tests), `blood lint`, `blood build`.
 - Exact match against Go `pake/v3.2.2` deterministic SPAKE2 vectors for both SIEC255 and P-384.
 - Byte-for-byte transfers with the official croc v11.7.5 binary in all three directions:
   official → Blood, Blood → official, and Blood → Blood, using a Blood-hosted relay.

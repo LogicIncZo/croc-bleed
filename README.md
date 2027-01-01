@@ -8,7 +8,7 @@ Prebuilt binaries: **https://github.com/LogicIncZo/croc-bleed/releases** (Linux 
 
 CI/CD: `.github/workflows/ci.yml` runs `blood check`, `blood test`, `blood lint` and a Linux x64 build on every push/PR; `.github/workflows/release.yml` builds all four targets on `v*` tags and publishes a GitHub Release with `SHA256SUMS.txt`.
 
-Written entirely in [Blood](https://github.com/anomalyco/blood) (0.0.28): no Go, WASM,
+Written entirely in [Blood](https://github.com/anomalyco/blood) (0.0.30): no Go, WASM,
 or C crypto dependency. All crypto is from `std.crypto` / `std.hash`, except SPAKE2
 elliptic-curve arithmetic implemented in `src/bigint.blood` + `src/ec.blood` + `src/spake2.blood`.
 
@@ -55,7 +55,7 @@ Regenerate PNGs with `bash brand/render.sh`.
   branded landing at `/`, app at `/app/`.
 - **Blog:** `https://send.cashlessconsumer.in/blog/` — authored in `blog/posts/*.md`, built by
   `python3 scripts/build_blog.py` into `webdist/blog/` (replaces upstream croc blog pages there;
-  links to the original croc blog at getcroc.com/blog/). Landing/`/app/` branding comes from
+  includes clearly labelled upstream-credit links to the original croc project and blog). Landing/`/app/` branding comes from
   `site/index.html` + `python3 scripts/build_site.py`.
 - **Hosting footprint:** `croc-bleed relay` ~3 MB RSS, `croc-bleed web` ~4.4 MB RSS, ~15 MB disk
   total; idle CPU negligible; bandwidth-bound; no database or object storage; files never stored.

@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Introducing croc-bleed: a croc written in Blood — croc-bleed blog</title>
+  <title>Introducing croc-bleed: the croc protocol in Blood — croc-bleed blog</title>
   <meta name="description" content="A clean-room implementation of the croc v11 file-transfer protocol, written end to end in Blood — relay, CLI, and web client server, verified byte-for-byte against the official binary.">
-  <meta property="og:title" content="Introducing croc-bleed: a croc written in Blood — croc-bleed blog">
+  <meta property="og:title" content="Introducing croc-bleed: the croc protocol in Blood — croc-bleed blog">
   <meta property="og:description" content="A clean-room implementation of the croc v11 file-transfer protocol, written end to end in Blood — relay, CLI, and web client server, verified byte-for-byte against the official binary.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://send.cashlessconsumer.in/blog/hello-croc-bleed/">
@@ -82,17 +82,17 @@ footer.site a { color: var(--slate); }
   <header class="site">
     <div class="bar">
       <a class="brand" href="/"><img src="/brand/mark.svg" alt=""><span>croc<span class="bleed">-bleed</span></span></a>
-      <nav class="top"><a href="/">Transfer</a><a href="/blog/" class="active">Blog</a><a href="https://logicinczo.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a><a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a></nav>
+      <nav class="top"><a href="/app/">Transfer</a><a href="/blog/" class="active">Blog</a><a href="https://logicinczo.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a></nav>
     </div>
   </header>
   <main class="wrap">
     <article class="post">
       <div class="post-meta"><span>2026-12-31</span><span>·</span><span>3 min read</span> <span>·</span><span class="tag">announcement</span></div>
-      <h1>Introducing croc-bleed: a croc written in Blood</h1>
+      <h1>Introducing croc-bleed: the croc protocol in Blood</h1>
       <p class="lede">A clean-room implementation of the croc v11 file-transfer protocol, written end to end in Blood — relay, CLI, and web client server, verified byte-for-byte against the official binary.</p>
-      <p>There is a new way to run croc on the open web: <strong>croc-bleed</strong> is a clean-room implementation of the croc v11.7.5 wire protocol, written entirely in <a href="https://github.com/anomalyco/blood">Blood</a> — the new native-compiling systems language from Anomaly. No Go, no WebAssembly engine, no C crypto bindings: one small native binary for the relay, the CLI, and the web server.</p>
+      <p>There is a new way to run croc-compatible transfers on the open web: <strong>croc-bleed</strong> is a clean-room implementation of the croc v11.7.5 wire protocol, written entirely in <a href="https://github.com/anomalyco/blood">Blood</a> — the new native-compiling systems language from Anomaly. No Go, no WebAssembly engine, no C crypto bindings: one small native binary for the relay, the CLI, and the web server.</p>
 <h2>Why rebuild croc?</h2>
-<p>The original <a href="https://getcroc.com/">croc</a> by Zack Scholl is excellent software, and it already does the hard part: an end-to-end encrypted file transfer that works between any two machines with a three-word code. Its <a href="https://github.com/schollz/croc">protocol</a> is documented, pragmatic, and small enough to study. croc-bleed exists to answer a narrower question: <strong>what does croc look like rebuilt from scratch in Blood?</strong></p>
+<p>The original <a href="https://getcroc.com/">croc</a> by Zack Scholl is excellent software, and it already does the hard part: an end-to-end encrypted file transfer that works between any two machines with a three-word code. Its <a href="https://github.com/schollz/croc">protocol</a> is documented, pragmatic, and small enough to study. croc-bleed exists to answer a narrower question: <strong>what does a clean-room croc-compatible implementation look like rebuilt from scratch in Blood?</strong></p>
 <p>That means implementing the cryptography and networking in a language whose standard library already provides X25519, SHA-2, AES-GCM, ChaCha20-Poly1305, HKDF, PBKDF2, scrypt, XXH64, raw DEFLATE and cooperative polling sockets — and writing the elliptic-curve pieces Blood doesn&#x27;t ship yet (SIEC255 and P-384 SPAKE2) by hand.</p>
 <h2>What works today</h2>
 <ul>
@@ -108,7 +108,7 @@ footer.site a { color: var(--slate); }
 <p>It is live at <a href="https://send.cashlessconsumer.in">send.cashlessconsumer.in</a>. You can send files between two browser tabs there, or send from a local CLI into a browser on the same relay. Post-quantum key exchange is <strong>not supported yet</strong>.</p>
 <h2>How it was checked</h2>
 <ul>
-<li><code>blood check</code>, <code>blood test</code> (37 tests), <code>blood lint</code>, <code>blood build</code>.</li>
+<li><code>blood check</code>, <code>blood test</code> (46 tests), <code>blood lint</code>, <code>blood build</code>.</li>
 <li>Exact match against Go <code>pake/v3.2.2</code> deterministic SPAKE2 vectors for both SIEC255 and P-384.</li>
 <li>Byte-for-byte transfers with the official croc v11.7.5 binary in all three directions:</li>
 <li>official → Blood, Blood → official, and Blood → Blood, using a Blood-hosted relay.</li>
@@ -131,7 +131,7 @@ footer.site a { color: var(--slate); }
   <footer class="site">
     <div class="wrap row">
       <span>croc-bleed · clean-room croc in pure Blood · <a href="https://send.cashlessconsumer.in/">send.cashlessconsumer.in</a></span>
-      <span><a href="https://logicinczo.github.io/croc-bleed/">docs</a> · <a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">original croc</a> · <a href="https://getcroc.com/blog/">croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
+      <span><a href="https://logicinczo.github.io/croc-bleed/">docs</a> · <a href="https://github.com/LogicIncZo/croc-bleed">source</a> · <a href="https://getcroc.com/">Upstream croc</a> · <a href="https://getcroc.com/blog/">Upstream croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
     </div>
   </footer>
 </body>

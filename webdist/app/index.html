@@ -28,10 +28,10 @@
     </script>
     <!-- ROUTE_SEO_START -->
     <meta name="application-name" content="croc-bleed" />
-    <meta name="author" content="Zackary Scholl" />
+    <meta name="author" content="LogicIncZo" />
     <meta
       name="keywords"
-      content="croc, encrypted file transfer, secure file sharing, peer-to-peer file transfer, PAKE"
+      content="croc-bleed, croc protocol, encrypted file transfer, secure file sharing, PAKE"
     />
     <meta
       name="robots"
@@ -40,7 +40,7 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta
       name="description"
-      content="Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc from your browser."
+      content="Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc-bleed from your browser."
     />
     <link rel="canonical" href="https://send.cashlessconsumer.in/app/" />
     <link rel="image_src" href="https://send.cashlessconsumer.in/brand/og.png" />
@@ -52,11 +52,11 @@
     <meta property="og:url" content="https://send.cashlessconsumer.in/app/" />
     <meta
       property="og:title"
-      content="croc — fast, simple, secure file transfer"
+      content="croc-bleed — fast, simple, secure file transfer"
     />
     <meta
       property="og:description"
-      content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc PAKE."
+      content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc-bleed (SPAKE2 v2)."
     />
     <meta property="og:image" content="https://send.cashlessconsumer.in/brand/og.png" />
     <meta
@@ -68,435 +68,74 @@
     <meta property="og:image:height" content="909" />
     <meta
       property="og:image:alt"
-      content="croc encrypted file transfer between browser and terminal"
+      content="croc-bleed encrypted file transfer between browser and terminal"
     />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
-      content="croc — fast, simple, secure file transfer"
+      content="croc-bleed — fast, simple, secure file transfer"
     />
     <meta
       name="twitter:description"
-      content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc PAKE."
+      content="Fast, simple, and secure file transfer between any two computers. End-to-end encrypted with croc-bleed (SPAKE2 v2)."
     />
     <meta name="twitter:image" content="https://send.cashlessconsumer.in/brand/og.png" />
     <meta
       name="twitter:image:alt"
-      content="croc encrypted file transfer between browser and terminal"
+      content="croc-bleed encrypted file transfer between browser and terminal"
     />
 
     <script type="application/ld+json" data-croc-home="true">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "@id": "https://getcroc.com/#application",
-        "name": "croc web",
-        "alternateName": "croc",
-        "url": "https://getcroc.com/",
-        "description": "Fast, simple, and secure file transfer between any two computers. Send and receive end-to-end encrypted files with croc from your browser.",
-        "image": "https://send.cashlessconsumer.in/brand/og.png",
-        "applicationCategory": "UtilitiesApplication",
-        "applicationSubCategory": "File transfer",
-        "operatingSystem": "Any",
-        "browserRequirements": "Requires a modern web browser with WebAssembly and WebSocket support.",
-        "isAccessibleForFree": true,
-        "offers": {
-          "@type": "Offer",
-          "price": 0,
-          "priceCurrency": "USD"
-        },
-        "downloadUrl": "https://github.com/schollz/croc/releases/latest",
-        "softwareHelp": "https://infinitedigits.co/croc/",
-        "license": "https://github.com/schollz/croc/blob/main/LICENSE",
-        "featureList": [
-          "End-to-end encryption using password-authenticated key exchange",
-          "Real-time relay transfers without port forwarding",
-          "Multiple-file sending and receiving",
-          "Cross-platform croc CLI interoperability"
-        ],
-        "subjectOf": {
-          "@type": "SoftwareSourceCode",
-          "name": "croc source code",
-          "codeRepository": "https://github.com/schollz/croc",
-          "license": "https://github.com/schollz/croc/blob/main/LICENSE",
-          "programmingLanguage": ["Go", "TypeScript"]
-        },
-        "author": {
-          "@type": "Person",
-          "name": "Zackary Scholl",
-          "url": "https://schollz.com/"
-        },
-        "aggregateRating": {
-          "@type": "AggregateRating",
-          "ratingValue": 4.94,
-          "bestRating": 5,
-          "worstRating": 1,
-          "ratingCount": 50,
-          "reviewCount": 50
-        },
-        "review": [
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ioricloud" },
-            "datePublished": "2023-04-14",
-            "reviewBody": "I use croc here a lot. Awesome binary for me",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "gazeebo" },
-            "datePublished": "2023-02-12",
-            "reviewBody": "Croc's my most used transfer tool",
-            "reviewRating": { "@type": "Rating", "ratingValue": 4 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "BelugaBilliam" },
-            "datePublished": "2023-11-29",
-            "reviewBody": "Croc for easy file transfer, Linux compatible and it's quicker than ftp/SFTP",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "StartupTree" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "I've been using Croc recently and it's been rock solid, and exactly what I'd been looking for. Thanks to the author.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ntoshev" },
-            "datePublished": "2021-03-12",
-            "reviewBody": "croc is my favourite way of transferring files between computers I control. Its UX feels more polished than Magic Wormhole.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "alexeldeib" },
-            "datePublished": "2022-06-24",
-            "reviewBody": "Yeah, I switched from magic wormhole to croc for simplicity/snappiness over magic wormhole. Static binaries!",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "njt" },
-            "datePublished": "2022-11-03",
-            "reviewBody": "Croc had some features (transfer directories and resumable transfers) that sold me on it. I largely switched to croc, though it did not preserve timestamps.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 4 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "Deozaan" },
-            "datePublished": "2021-10-10",
-            "reviewBody": "I used Croc for the first time today. It worked perfectly. Thanks again for mentioning it!",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "poetaster" },
-            "datePublished": "2026-01-13",
-            "reviewBody": "It's nice. Faster than magic wormhole, too. It can copy whole folders.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "Tôi_là_người_thật" },
-            "datePublished": "2026-08-10",
-            "reviewBody": "cái này mới chuẩn này — this one is the real deal",
-            "reviewRating": { "@type": "Rating", "ratingValue": 4 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "justusthane" },
-            "datePublished": "2026-07-12",
-            "reviewBody": "I've found croc to be more reliable than MW in across different network architectures",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ikeashark" },
-            "datePublished": "2025-10",
-            "reviewBody": "100% endorse croc",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "janandonly" },
-            "datePublished": "2025-03-12",
-            "reviewBody": "I like https://github.com/schollz/croc",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "hoppyhoppy2" },
-            "datePublished": "2024-08-17",
-            "reviewBody": "A similar project with some nice features that I use is croc",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "robviren" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "I have gotten a lot of use out of croc.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "robviren" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "Super pain free.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "robviren" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "sends stuff pretty easily.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "poopsmithe" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "croc is like a better magic-wormhole",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "poopsmithe" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "croc does it automatically.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "dain" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "Transfer is encrypted, no account needed.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ytch" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "I like it too.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ytch" },
-            "datePublished": "2024-02-15",
-            "reviewBody": "Croc is easy to install/use in almost all network environments.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "outime" },
-            "datePublished": "2023-10-19",
-            "reviewBody": "I use croc quite a lot",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "outime" },
-            "datePublished": "2023-10-19",
-            "reviewBody": "good when sender and receiver are on different networks.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "pepa65" },
-            "datePublished": "2023-09-23",
-            "reviewBody": "when I discovered croc, I switched to that",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "pepa65" },
-            "datePublished": "2023-09-23",
-            "reviewBody": "it has been very reliable.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "jrootabega" },
-            "datePublished": "2022-10-25",
-            "reviewBody": "I think croc is a superior solution here.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "jrootabega" },
-            "datePublished": "2022-10-25",
-            "reviewBody": "Encrypted transfer. Automatic local peer detection. Human speakable commands.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "bzmrgonz" },
-            "datePublished": "2022-07-10",
-            "reviewBody": "croc is a more friendly solution",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "bzmrgonz" },
-            "datePublished": "2022-07-10",
-            "reviewBody": "In any event, quick and easy.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ntoshev" },
-            "datePublished": "2021-03-12",
-            "reviewBody": "croc is my favourite way of transferring files between computers I control.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ntoshev" },
-            "datePublished": "2021-03-12",
-            "reviewBody": "a bit more polished.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "ntoshev" },
-            "datePublished": "2021-03-12",
-            "reviewBody": "it offers the best possible UX.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "tptacek" },
-            "datePublished": "2021-05-24",
-            "reviewBody": "I'm a huge fan of croc!",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "tptacek" },
-            "datePublished": "2021-05-24",
-            "reviewBody": "there's so much more to love about it.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "smusamashah" },
-            "datePublished": "2021-05-24",
-            "reviewBody": "On Android, you can install croc in Termux",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "jtbayly" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "I switched to croc… to send large files.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "jtbayly" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "Works great across macOS and Windows.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "jtbayly" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "quick for large files",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "greenbush" },
-            "datePublished": "2020-06-27",
-            "reviewBody": "I've been using croc for a few months and it works perfectly",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "terrywang" },
-            "datePublished": "2020-06-27",
-            "reviewBody": "I've been using croc… it's fast and reliable.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "terrywang" },
-            "datePublished": "2020-06-27",
-            "reviewBody": "Personally I think it's better than magic-wormhole",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "BusTrainBus" },
-            "datePublished": "2020-09-03",
-            "reviewBody": "Croc is fantastic because it solves a problem that no other tool does.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "BusTrainBus" },
-            "datePublished": "2020-09-03",
-            "reviewBody": "Magic Wormhole stumbles at the first hurdle (installability).",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "StartupTree" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "Croc has binaries for windows available for download",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "StartupTree" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "With croc the clients are first party.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "fredley" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "It works on Windows",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "fredley" },
-            "datePublished": "2020-09-18",
-            "reviewBody": "I can connect with most people in the world.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "anotherhue" },
-            "datePublished": "2024-03-10",
-            "reviewBody": "I used to use MW but switched to croc",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          },
-          {
-            "@type": "Review",
-            "author": { "@type": "Person", "name": "anotherhue" },
-            "datePublished": "2024-03-10",
-            "reviewBody": "the single binary was easier to deploy.",
-            "reviewRating": { "@type": "Rating", "ratingValue": 5 }
-          }
-        ],
-        "sameAs": [
-          "https://github.com/schollz/croc",
-          "https://infinitedigits.co/croc/"
-        ]
-      }
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "@id": "https://send.cashlessconsumer.in/app/#application",
+  "name": "croc-bleed",
+  "alternateName": "croc-bleed web",
+  "url": "https://send.cashlessconsumer.in/app/",
+  "description": "End-to-end encrypted file transfer between browsers and the croc-bleed CLI. A clean-room implementation of the croc v11.7.5 protocol in Blood, using classical SPAKE2 v2; post-quantum key exchange is not supported yet.",
+  "image": "https://send.cashlessconsumer.in/brand/og.png",
+  "applicationCategory": "UtilitiesApplication",
+  "applicationSubCategory": "File transfer",
+  "operatingSystem": "Any",
+  "browserRequirements": "Requires a modern web browser with WebAssembly and WebSocket support.",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": 0,
+    "priceCurrency": "USD"
+  },
+  "downloadUrl": "https://github.com/LogicIncZo/croc-bleed/releases",
+  "softwareHelp": "https://logicinczo.github.io/croc-bleed/",
+  "license": "https://github.com/LogicIncZo/croc-bleed",
+  "featureList": [
+    "End-to-end encryption using password-authenticated key exchange (SPAKE2 v2)",
+    "Real-time relay transfers without port forwarding",
+    "Browser and native croc-bleed CLI interoperability",
+    "No accounts and no server-side file storage"
+  ],
+  "subjectOf": {
+    "@type": "SoftwareSourceCode",
+    "name": "croc-bleed source code",
+    "codeRepository": "https://github.com/LogicIncZo/croc-bleed",
+    "license": "https://github.com/LogicIncZo/croc-bleed",
+    "programmingLanguage": [
+      "Blood",
+      "TypeScript"
+    ]
+  },
+  "author": {
+    "@type": "Organization",
+    "name": "LogicIncZo",
+    "url": "https://github.com/LogicIncZo"
+  }
+}
     </script>
 
     <title>croc-bleed — send and receive files</title>
     <!-- ROUTE_SEO_END -->
-    <script type="module" crossorigin src="/assets/index-CTgwbaMc.js"></script>
+    <script type="module" crossorigin src="/assets/index-3f331e2c.js"></script>
     <style data-croc-inline-css>@font-face{font-family:JetBrains Mono Variable;font-style:normal;font-display:swap;font-weight:100 800;src:url(data:font/woff2;base64,d09GMgABAAAAAAfsABQAAAAAEAwAAAeCAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGhwbHhwoP0hWQVJbBmA/U1RBVIFiJyYAdC9qEQgKhGSEAAsgADCGCAE2AiQDOgQgBYlMB4EUDAcbLQ4onoexrSC/2ZyLAa8p8VHB8/x3Vue+V0hVJalMJg2nx/TCrQXxBeqLjQG7FyM1WEa/X1tEXN7cFz9EJEMmMUz3RihWSSKeQCbcIou0izz/C8v+fq3VfajEa9gDD11CImXS7qL/RJFVzC1qiB6KmKeD6TZdQ6IRGv78dL6uSVVCfgni5mzu7kcgQBgAEAQTQRCoL++STTYybkJxNfQxAAIAGu8OdEB9teW2jh4BpgDqFjAeSEByW3zFP0CBBgNMsMCGEDjgggdhiEAUAeIIED7ABTDUEnkIE9Q9ahFgKttcVhApo4ACB4qobHaccgDfEjFO6aaWUhjMLt2SyIvHKoDqoA4CSUwEIYQCEjhAO9R1G6keDeDZGjNo+AhxOjCEGTr1WeIF3kYBiLAOKvkJSMiKX0VdAyQt3SDJClCkxJCHkCzfqyVTriJZLcolS32JZHUekq2TYNkYtCtjYHMQXSxGjXDz2t/yLWXzDzxz+o3zFwDEaN23F+13pyMdQAEaSKAR9vcGq4A4MTSKCElGW+M7UcY7xqkggITb28ZJhlqc9q2twYKTt0NjixBgYvO9BIihEBLYuOFXQzfIQ7dXGUEEEgFDooBfAzqiQbpJrhiWSuKJCRFKYbHCyJKI2G5GiZbNAvgAu5pc3vwx4G+g3aDkhklABiSz0BICXrYghtYhx/cdJ+44rY2oZ0aMNRFz3VZjb6W33F3gzltqtOCV8tTHSpOeXuItfvr5lCdfzFpqtEitvqdcdGGFd28ZqqC0tPbeChGXgrIlnhSWu/eUso4uKWFLugyDzQJhflY4659+WjQ++6x72WUMv9G8mw6QJl7BVxX5fe/kpUsOvnZwee9uQ0cGXYd0o89XB2748sDSnt8d2VphdOTTgceDVvOds0v9P/s7HPq15aGun/6Vllb56f1dl0t1LejqrNkpdRZsG8TOnM5vkBG5oiVyVGnS8LHps5cfNWJs6qKPfaNSxiQNBUm3cKNWROr0GSur7Za31k1vieq7LH11VF+jXdRIasRKflc7jkobm1Z9te1IyZA0pDkhLR98+H37Zf1c/8at+dB7x+7GfVyTfJMPiYztsnl59Y5l4j+0n1RXlpHnF3Tq7HecmNF/CJodEMAikruxiyJaGLvHOdAfoA+oDvpjBm2b91cHGRZMU9n25xEU0A8fgEEAdKI3Q1iDtc034sug5YVMkE2jsE+BIkwSoQ3gxXMqz9tELp48bd0cFKOKS7xYjEuXBnZP5ia7DyiO/X/YI+PQSbt2uSdqAkWL9nQbV1XB94/+uPfdZz8dnXYFBYrcTl2SIR/ybxJNJPz/Gupb0JaZeens2ekC7EKr8t+Ls/P5VJPYJdHKyqfg2nqU6bhlidzcddQV/7MmecTzJ5VPcKXkNKSEogHjYFx6QZ7rQ+FSe8njaiNuOnXS8H2ScQ619c2mC3VTtauL0rRbXd/CkSOP37FY9Zkjz8+GibYUMOEWF+RdrFS8Ecv1SHOpPUPZGEIpjPvFyU5cXKjd6OXqorTqy9GwRd++HVufPGnVsW+aO3vggKZ18jR9sXaTC1PWTEsVUaK0FkNySbTQDqlm2PfDjZcu4aalnSLKjnOoYQ0nUlqqXcGpPu/4VgV/xU2pAqW4BW3qzhQ8/hFKhV2qE3+BKAtDqBXjfgnVdH4y0wg5tbVNRenNdTWOrenWLcupQdmsbq5b+18piTe/xRdp1xbILxNPJGInm2z6hoB21Lal0i+ePTtd7B45+3XhFJ329evskXm7qurUVREotqSluSo/L29d3qDhI4YOQqWhI4YNvBNfsMHeXKemXrxQfKeuPOGRVayA3JtkJKEgbPp+dXUDluddutRYLFoXGXWX6N3WFaGLbQtRSitVYNacTNSdy7AaG/HSaUEANcBoGXNdcZvZsOqQ1icBDv21/gzAoYPHH/WDW0qNR3QTYKEAEHig6o13NXbND06CQPlRtYjGNnSktRc09k1mAMDvAlDKfQjgy6fssInlfzmNAjKkDxoxHOBLdVRAIVt9j4qo+hA1w9T1aNBNTUOTTNUHLbqokE+UAfJXCIGw/IxCSL5GRUJeR40rL/UxTm4Q08H6MbCs70ObuNyIIXrINHQYInF06UUlevTjbQzTh5upiDMzMMogUtEnjPs/Y7jAHCJeB0GBHh04tC6FiB6ZFB1oArUSIoFoqhzCeAN6lHwm0T4C3VVPWvjpSMXReuWesMEcoqrmgtNBGd2noWeV0hNAz9rFeShNJxHGsPa3HXeKTk8b55hahySYHaYKKFFLpCfN8rsoaJn01CR04Gkc+5k7KVTCmClX8Q10HCrUEkVlSX+XO33oQR9609tJ516H497WSobWs5Up6TLaS10/dessIskgJSLiDlWvHVUywpkQ7hdPZqGyiEF0uVQerVcPamT1A3eKXdyI1vG9OoflrSXihZ1qqGE3nhmAgiIbRCQgPLEPtOM3UQwTLYaYYomNlpA44opnjV6jkD6id80OOrzf6BzmMD6eEa1zKyeYG1fzfEf16V6jw9XYOaar1/b2kP/IYX8oR2mcFvv2GtBV3JXgd437AQAA)format("woff2-variations");unicode-range:U+460-52F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}@font-face{font-family:JetBrains Mono Variable;font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2)format("woff2-variations");unicode-range:U+301,U+400-45F,U+490-491,U+4B0-4B1,U+2116}@font-face{font-family:JetBrains Mono Variable;font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2)format("woff2-variations");unicode-range:U+370-377,U+37A-37F,U+384-38A,U+38C,U+38E-3A1,U+3A3-3FF}@font-face{font-family:JetBrains Mono Variable;font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2)format("woff2-variations");unicode-range:U+102-103,U+110-111,U+128-129,U+168-169,U+1A0-1A1,U+1AF-1B0,U+300-301,U+303-304,U+308-309,U+323,U+329,U+1EA0-1EF9,U+20AB}@font-face{font-family:JetBrains Mono Variable;font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2)format("woff2-variations");unicode-range:U+100-2BA,U+2BD-2C5,U+2C7-2CC,U+2CE-2D7,U+2DD-2FF,U+304,U+308,U+329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}@font-face{font-family:JetBrains Mono Variable;font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2)format("woff2-variations");unicode-range:U+??,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+304,U+308,U+329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}:root{color:#fff;font-synthesis:none;text-rendering:geometricprecision;--canvas:#121411;--background:#050605;--foreground:#fff;--muted:#a4a4a4;--subtle:#909090;--soft-border:#4b4b4b;--panel-tint:#0d0f0d;--danger:#fff;--sas-words:#ffd75f;background:#121411;font-family:JetBrains Mono Variable,JetBrains Mono,ui-monospace,monospace}:root[data-theme=light]{color:#000;--canvas:#f2f1ec;--background:#fff;--foreground:#000;--muted:#555;--subtle:#686868;--soft-border:#aaa;--panel-tint:#f7f6f2;--danger:#000;--sas-words:#8a5a00;background:#f2f1ec}*{box-sizing:border-box}body{min-width:320px;min-height:100vh;color:var(--foreground);background:var(--canvas);margin:0}button,input,textarea{font:inherit}a{color:inherit}button,input,textarea,details,.panel{border-radius:0}button{color:inherit;touch-action:manipulation}button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--foreground);outline-offset:2px}.site-shell{width:min(1080px,100% - 32px);margin:0 auto;padding:32px 0 24px}.donation-banner{border:1px solid var(--foreground);background:var(--background);grid-template-columns:1fr auto;margin-bottom:26px;display:grid}.donation-copy{align-items:center;gap:12px;min-width:0;padding:13px 16px;display:flex}.donation-copy svg{flex:none;width:20px;height:20px}.donation-copy p{margin:0;font-size:13px;line-height:1.5}.donation-copy strong{font-weight:800}.donation-banner>a{border-left:1px solid var(--foreground);color:var(--background);background:var(--foreground);white-space:nowrap;justify-content:center;align-items:center;padding:0 20px;font-size:12px;font-weight:800;text-decoration:none;display:flex}.donation-banner>a:hover{color:var(--foreground);background:var(--background)}.site-header{grid-template-columns:auto 1fr;align-items:center;gap:18px;padding-bottom:30px;display:grid}.brand-link{display:block}.brand-illustration{border:1px solid var(--foreground);width:clamp(132px,18vw,204px);height:auto;display:block}.eyebrow{color:var(--muted);letter-spacing:.16em;text-transform:uppercase;margin:0 0 7px;font-size:11px;font-weight:700}.eyebrow strong{color:var(--foreground);font-weight:800}h1,.site-title{letter-spacing:-.065em;margin:0;font-size:clamp(28px,5vw,52px);font-weight:650;line-height:.95}.task-launcher{border:1px solid var(--foreground);background:var(--background);padding:30px}.task-launcher-heading{margin-bottom:24px}.task-launcher-heading h2{letter-spacing:-.045em;margin:0;font-size:clamp(23px,3vw,30px);font-weight:650;line-height:1.2}.task-launcher-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;display:grid}.task-card{border:1px solid var(--soft-border);min-width:0;min-height:132px;color:var(--foreground);background:var(--background);text-align:left;cursor:pointer;grid-template-columns:26px minmax(0,1fr) 18px;align-items:center;gap:18px;padding:24px;display:grid}.task-card:hover{border-color:var(--foreground);background:var(--panel-tint)}.task-card-icon{width:26px;height:26px}.task-card-arrow{width:18px;height:18px;color:var(--muted)}.task-card strong{letter-spacing:-.025em;margin-bottom:7px;font-size:17px;font-weight:750;display:block}.task-card small{color:var(--muted);font-size:12px;line-height:1.6;display:block}.task-navigation{justify-content:space-between;align-items:center;gap:16px;width:100%;min-height:52px;margin:0 auto 12px;display:flex}.task-navigation button{min-height:44px;color:var(--foreground);cursor:pointer;background:0 0;border:0;align-items:center;gap:8px;padding:8px 0;font-size:12px;display:inline-flex}.task-navigation button:hover:not(:disabled){text-underline-offset:4px;text-decoration:underline}.task-navigation button svg{width:16px;height:16px}.task-switcher{flex-wrap:wrap;gap:8px;margin-bottom:16px;display:flex}.task-switcher button{border:1px solid var(--soft-border);min-width:0;min-height:48px;color:var(--foreground);background:var(--background);cursor:pointer;flex:180px;justify-content:center;align-items:center;gap:8px;padding:12px;font-size:14px;font-weight:650;display:flex}@media (hover:hover) and (pointer:fine){.task-switcher button:hover:not(:disabled):not([aria-pressed=true]){border-color:var(--foreground);background:var(--panel-tint)}}.task-switcher button[aria-pressed=true]{border-color:var(--foreground);color:var(--background);background:var(--foreground)}.task-switcher button svg{flex-shrink:0;width:16px;height:16px}.task-workspace,.ssh-workspace{width:100%;margin-left:auto;margin-right:auto}.task-workspace .panel{min-height:0}.task-workspace .panel>.primary-button{margin-top:24px}.transfer-grid{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground);grid-template-columns:minmax(0,1fr);display:grid}.receive-panel{scroll-margin-top:16px}.drop-mobile-copy{display:none}.panel{--panel-title-size:22px;--panel-body-size:14px;--panel-detail-size:12px;--panel-label-size:11px;border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);background:var(--background);min-width:0;min-height:620px;font-size:var(--panel-body-size);flex-direction:column;padding:26px;line-height:1.55;display:flex}.panel-heading{grid-template-columns:auto 1fr;align-items:start;gap:14px;margin-bottom:24px;display:grid}.panel-heading .step{border:1px solid var(--soft-border);width:32px;height:25px;color:var(--muted);place-items:center;font-size:11px;display:inline-grid}.panel-heading .step svg{width:14px;height:14px}.panel-heading h2{font-size:var(--panel-title-size);letter-spacing:-.04em;margin:0 0 7px;font-weight:650;line-height:1.3}.panel-heading p{color:var(--muted);margin:0;font-size:12px;line-height:1.55}.panel-heading code{color:var(--foreground)}.ssh-workspace{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground)}.ssh-panel{min-height:650px}.ssh-loading{min-height:180px;color:var(--muted);font-size:12px}.ssh-heading{grid-template-columns:auto minmax(0,1fr) auto}.ssh-role{border:1px solid var(--soft-border);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;align-self:center;padding:6px 9px;font-size:10px;font-weight:750}.ssh-role.read-write{color:var(--background);border-color:var(--foreground);background:var(--foreground)}.ssh-join-form{grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;margin-bottom:14px;display:grid}.ssh-invitation-field{min-width:0}.ssh-invitation-field>label{color:var(--muted);letter-spacing:.1em;text-transform:uppercase;margin-bottom:7px;font-size:10px;font-weight:750;display:block}.ssh-join-form>.primary-button{white-space:nowrap;width:auto;min-height:42px;margin-top:0}.ssh-code-input{grid-template-columns:minmax(0,1fr) 42px;display:grid}.ssh-code-input input{border-right:0}.ssh-code-input button{border:1px solid var(--subtle);width:42px;color:var(--foreground);background:var(--background);cursor:pointer;place-items:center;padding:0;display:grid}.ssh-code-input button:hover:not(:disabled){color:var(--background);border-color:var(--foreground);background:var(--foreground)}.ssh-code-input svg{width:15px;height:15px}.ssh-code-input:focus-within{outline:2px solid var(--foreground);outline-offset:2px}.ssh-code-input input:focus-visible,.ssh-code-input button:focus-visible{outline:0}.ssh-code-input:focus-within input{border-color:var(--foreground)}.ssh-code-input:focus-within button{border-left-color:var(--foreground)}.ssh-status-row{min-height:24px;color:var(--muted);align-items:center;gap:8px;margin-bottom:8px;font-size:11px;display:flex}.status-dot{border:1px solid var(--subtle);background:0 0;flex:none;width:7px;height:7px}.status-dot.connected{border-color:var(--foreground);background:var(--foreground)}.ssh-terminal{border:1px solid var(--soft-border);background:var(--panel-tint);height:clamp(360px,54vh,560px);min-height:360px;padding:10px;overflow:hidden}.ssh-terminal .xterm{height:100%}.ssh-actions{grid-template-columns:minmax(0,240px) minmax(0,1fr);align-items:center;gap:16px;margin-top:14px;display:grid}.ssh-actions .primary-button{margin-top:0}.ssh-actions p{color:var(--muted);grid-column:1/-1;align-items:flex-start;gap:8px;margin:0;font-size:10px;line-height:1.5;display:flex}.ssh-actions p svg{flex:none;width:14px;height:14px}.drop-zone,.text-composer textarea{min-height:112px}.drop-zone{border:1px dashed var(--subtle);color:var(--foreground);background:var(--background);cursor:pointer;align-content:center;place-items:center;gap:7px;display:grid;position:relative}.drop-zone:hover:not(:disabled),.drop-zone[data-dragging=true]{color:var(--background);border-color:var(--foreground);background:var(--foreground);border-style:solid}.drop-zone small{color:var(--subtle);font-size:11px}.drop-zone:hover small,.drop-zone[data-dragging=true] small{color:inherit}.drop-zone input{opacity:0;width:1px;height:1px;position:absolute}.selection-summary{color:var(--muted);justify-content:space-between;padding:9px 0;font-size:11px;display:flex}.file-list{border-top:1px solid var(--soft-border);max-height:154px;margin:0;padding:0;list-style:none;overflow:auto}.file-list li{border-bottom:1px solid var(--soft-border);min-height:36px;color:var(--muted);grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:9px;font-size:11px;display:grid}.file-list svg{width:13px;height:13px;color:var(--foreground)}.file-name{color:var(--foreground);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.list-action{width:28px;height:28px;color:var(--muted);cursor:pointer;background:0 0;border:0;place-items:center;padding:0;display:grid}.list-action:hover{color:var(--foreground)}.field-label{letter-spacing:.12em;text-transform:uppercase;margin:20px 0 7px;font-size:10px;font-weight:750;display:block}input{border:1px solid var(--subtle);width:100%;min-width:0;height:42px;color:var(--foreground);background:var(--background);padding:0 11px;font-size:12px}textarea{border:1px solid var(--subtle);width:100%;min-width:0;min-height:132px;color:var(--foreground);background:var(--background);resize:vertical;padding:11px;font-size:12px;line-height:1.55}input::placeholder,textarea::placeholder{color:var(--subtle)}input:focus,textarea:focus{border-color:var(--foreground)}input:disabled,textarea:disabled,button:disabled,select:disabled{cursor:not-allowed;opacity:.4}.stored-expiration-control{grid-template-columns:minmax(0,1fr) minmax(110px,.65fr);display:grid}.stored-expiration-control input{border-right:0}.stored-expiration-control select{border:1px solid var(--subtle);min-width:0;color:var(--foreground);background:var(--background);font:inherit;padding:0 11px;font-size:12px}.stored-expiration-control:focus-within{box-shadow:0 0 0 1px var(--foreground)}.stored-expiration-control input:focus,.stored-expiration-control select:focus{border-color:var(--subtle);outline:0}.send-active-files{margin-bottom:20px}.send-active-files li{grid-template-columns:auto minmax(0,1fr) auto}.send-waiting-status{border-bottom:1px solid var(--soft-border);padding:4px 0 20px}.send-waiting-status h3{overflow-wrap:anywhere;margin:0;font-size:clamp(18px,2.5vw,24px);font-weight:650;line-height:1.35}.send-waiting-status p{color:var(--muted);margin:10px 0 0;font-size:12px;line-height:1.6}.send-panel .send-cancel-button{border-color:var(--soft-border);width:fit-content;min-height:42px;margin-top:24px;padding:10px 18px;font-weight:500}.send-panel .progress-block{font-size:14px;line-height:1.5}.send-panel .progress-copy{flex-wrap:wrap}.send-panel .progress-copy span:first-child{white-space:normal;overflow-wrap:anywhere}.send-panel .progress-track{height:10px}.direct-share-controls{grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;margin-top:20px;display:grid}.direct-share-controls .direct-share-link{margin-top:0}.direct-share-controls .share-qr{display:contents}.direct-share-controls .share-qr-region{grid-column:1/-1}@media (width<=900px){.direct-share-controls{grid-template-columns:minmax(0,1fr)}}.direct-share-link{gap:6px;margin-top:14px;display:grid}.direct-share-link>label{color:var(--muted);font-size:10px}.direct-share-row{grid-template-columns:minmax(0,1fr) auto;display:grid}.direct-share-row input{text-overflow:ellipsis;border-right:0;min-width:0;overflow:hidden}.direct-share-row .secondary-button{white-space:nowrap;width:auto;min-height:42px}.direct-share-row .secondary-button.error{color:var(--danger);border-color:var(--danger)}.visually-hidden{clip:rect(0 0 0 0);white-space:nowrap;border:0;width:1px;height:1px;margin:-1px;padding:0;position:absolute;overflow:hidden}.field-help{color:var(--subtle);margin:8px 0 20px;font-size:10px;line-height:1.55}#send-content-panel{min-width:0;display:grid}.send-content-heading{min-width:0}.send-content-tabs{white-space:nowrap;align-items:baseline;gap:16px;display:inline-flex}.send-content-separator{color:var(--subtle);font-size:.7em;font-weight:400}.send-content-tabs button{min-height:38px;color:var(--subtle);font:inherit;cursor:pointer;background:0 0;border:0;padding:0;font-size:clamp(16px,2.5vw,22px);font-weight:700;line-height:1.2;transition:color .18s}.send-content-tabs button[aria-selected=true],.send-content-tabs button:hover:not(:disabled){color:var(--foreground)}.send-content-tabs button:focus-visible{outline:2px solid var(--foreground);outline-offset:4px}.send-content-tabs button:disabled{opacity:1;cursor:default}.transfer-options{flex-wrap:wrap;align-items:center;gap:6px 24px;margin:14px 0;display:flex}.option-toggle{max-width:100%;min-height:38px;color:var(--muted);cursor:pointer;align-items:center;gap:9px;font-size:12px;line-height:1.45;display:inline-flex;position:relative}.option-toggle input{z-index:1;opacity:0;width:36px;height:22px;min-height:0;cursor:inherit;border:0;margin:0;padding:0;position:absolute;top:50%;left:0;transform:translateY(-50%)}.option-toggle-track{border:1px solid var(--subtle);background:var(--background);border-radius:999px;flex:0 0 36px;width:36px;height:22px;transition:background-color .18s,border-color .18s;display:block;position:relative}.option-toggle-thumb{background:var(--muted);border-radius:50%;width:16px;height:16px;transition:transform .22s cubic-bezier(.2,.8,.2,1),background-color .18s;position:absolute;top:2px;left:2px}.option-toggle input:checked+.option-toggle-track{border-color:var(--foreground);background:var(--foreground)}.option-toggle input:checked+.option-toggle-track .option-toggle-thumb{background:var(--background);transform:translate(14px)}.option-toggle input:focus-visible+.option-toggle-track{outline:2px solid var(--foreground);outline-offset:3px}.option-toggle:hover:not(:has(input:disabled)){color:var(--foreground)}.option-toggle:has(input:disabled){cursor:not-allowed;opacity:.45}.option-toggle-label{min-width:0}.option-toggle-label small{color:var(--subtle);margin-left:6px;font-size:10px}.text-composer{display:grid}.text-composer .field-label{margin-top:0}.text-composer-meta{color:var(--muted);justify-content:flex-end;padding:9px 0;font-size:11px;display:flex}.text-composer-meta .error{color:var(--danger);font-weight:750}.text-composer .field-help{margin-top:0}.stored-share{border:1px solid var(--foreground);background:var(--panel-tint);gap:12px;margin:4px 0 18px;padding:14px;display:grid}.stored-share label{color:var(--muted);gap:6px;font-size:10px;display:grid}.stored-share-row{grid-template-columns:minmax(0,1fr) auto;display:grid}.stored-share-row input{border-right:0}.stored-share-row .secondary-button{width:auto;min-height:42px}.stored-share .revoke-button{margin-top:2px}.share-qr{gap:10px;margin:12px 0 18px;display:grid}.stored-share .share-qr{margin:0}.share-qr-toggle{width:100%}.share-qr-region{border:1px dashed var(--soft-border);background:var(--background);justify-items:center;gap:11px;padding:14px;display:grid}.share-qr-code{aspect-ratio:1;background:#fff;width:min(224px,100%)}.share-qr-code svg{width:100%;height:100%;display:block}.share-qr-region p{color:var(--muted);text-align:center;margin:0;font-size:10px;line-height:1.55}.primary-button,.secondary-button{border:1px solid var(--foreground);cursor:pointer;justify-content:center;align-items:center;gap:9px;width:100%;min-height:43px;padding:11px 14px;font-size:12px;font-weight:750;display:flex}.primary-button{color:var(--background);background:var(--foreground);margin-top:auto}.primary-button:hover:not(:disabled),.primary-button.inverted{color:var(--foreground);background:var(--background)}.primary-button.inverted:hover:not(:disabled){color:var(--background);background:var(--foreground)}.secondary-button{color:var(--foreground);background:var(--background)}.secondary-button:hover:not(:disabled){color:var(--background);background:var(--foreground)}.primary-button svg,.secondary-button svg{width:15px;height:15px}.status-message{min-height:36px;color:var(--muted);align-items:flex-start;gap:8px;margin:16px 0;padding:10px 0;font-size:11px;line-height:1.5;display:flex}.status-message.error{color:var(--danger);border-top:1px dashed var(--soft-border);border-bottom:1px dashed var(--soft-border)}.status-message.done{color:var(--foreground)}.status-message svg{flex:none;width:14px;height:14px}.progress-block{margin:18px 0;font-size:10px}.progress-copy,.progress-file{justify-content:space-between;gap:12px;display:flex}.progress-copy{color:var(--foreground);margin-bottom:8px}.progress-copy span:first-child,.progress-file span:first-child{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.progress-track{border:1px solid var(--foreground);height:7px}.progress-track span{background:var(--foreground);height:100%;transition:width .1s linear;display:block}.progress-file{color:var(--muted);margin-top:7px}.progress-metrics{border:1px solid var(--soft-border);grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px;display:grid}.progress-metrics>div{gap:3px;padding:8px 10px;display:grid}.progress-metrics>div+div{border-left:1px solid var(--soft-border)}.progress-metrics span{color:var(--muted);letter-spacing:.08em;text-transform:uppercase;font-size:10px}.progress-metrics strong{color:var(--foreground);text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:500;overflow:hidden}.completed-count{color:var(--muted);align-items:center;gap:7px;margin:0 0 14px;font-size:10px;display:flex}.completed-count svg{width:12px;height:12px}.offer{border:1px solid var(--foreground);background:var(--panel-tint);margin:2px 0 18px;padding:15px}.offer-heading{text-transform:uppercase;justify-content:space-between;margin-bottom:12px;font-size:11px;font-weight:750;display:flex}.offer-list{max-height:190px}.offer-list:has(>li:only-child){border-top:0}.offer-list li{grid-template-columns:auto minmax(0,1fr) auto;min-height:48px;padding:10px 0}.offer-list li>span{font-size:16px;line-height:1.5}.offer-list .file-name{overflow-wrap:anywhere;white-space:normal}.folder-glyph{color:var(--foreground);font-size:15px}.offer>p{color:var(--muted);margin:13px 0;font-size:10px;line-height:1.55}.received-text{border:1px solid var(--foreground);background:var(--panel-tint);gap:11px;margin:2px 0 18px;padding:14px;display:grid}.received-text-heading{text-transform:uppercase;justify-content:space-between;align-items:center;gap:12px;font-size:11px;font-weight:750;display:flex}.received-text-heading .secondary-button{text-transform:none;width:auto;min-height:36px;padding:7px 10px;font-size:10px}.received-text-heading .secondary-button.copied{color:var(--background);background:var(--foreground)}.received-text pre{border-top:1px dashed var(--soft-border);max-height:260px;color:var(--foreground);font:inherit;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:plaintext;margin:0;padding:13px 0 0;font-size:12px;line-height:1.65;overflow:auto}.offer-action .primary-button{min-height:52px;margin-top:0;font-size:16px;line-height:1.5}.offer-action .primary-button svg{width:20px;height:20px}.completed-files{max-height:92px;color:var(--muted);margin:0 0 14px;padding:0;font-size:10px;list-style:none;overflow:auto}.completed-files li{align-items:center;gap:7px;padding:4px 0;display:flex}.completed-files svg{width:11px;height:11px}.panel :is(.primary-button,.secondary-button,.offer-heading,.file-list li,.file-list li>span,.offer>p,.status-message,.ssh-status-row,.progress-block,.progress-metrics strong,.received-text-heading,.received-text pre,.completed-files){font-size:var(--panel-body-size);line-height:inherit}.panel :is(.panel-heading p,.field-help,.ssh-actions p,.ssh-loading,.stored-share label,.direct-share-link>label,.share-qr-region p,.send-waiting-status p){font-size:var(--panel-detail-size);line-height:1.6}.panel :is(.field-label,.ssh-invitation-field>label,.progress-metrics span){font-size:var(--panel-label-size);letter-spacing:.08em;font-weight:650;line-height:1.5}.panel :is(input:not([type=checkbox]):not([type=file]),textarea,select){font-size:16px}.panel input:not([type=checkbox]):not([type=file]){height:48px}.panel :is(.primary-button,.secondary-button){min-height:48px;font-weight:650}.panel .ssh-code-input button{width:48px}.panel .ssh-code-input{grid-template-columns:minmax(0,1fr) 48px}.receive-panel svg{flex-shrink:0;width:16px;height:16px}.receive-panel .progress-block{margin:24px 0}.receive-panel .progress-copy,.receive-panel .received-text-heading{flex-wrap:wrap;gap:8px 16px}.receive-panel .progress-copy span:first-child{overflow-wrap:anywhere;white-space:normal;overflow:visible}.receive-panel .progress-copy span:last-child,.receive-panel .progress-file span:last-child{flex-shrink:0}.receive-panel .progress-track{height:16px}.receive-panel .progress-file{margin-top:10px}.receive-panel .progress-file span:first-child{min-width:0}.receive-panel .progress-metrics>div{gap:6px;padding:12px}.receive-panel .completed-files li{overflow-wrap:anywhere}.transfer-links{border-top:1px solid var(--soft-border);border-left:1px solid var(--soft-border);background:var(--background);grid-template-columns:repeat(5,minmax(0,1fr));margin-top:16px;display:grid}.transfer-links>a{border-right:1px solid var(--soft-border);border-bottom:1px solid var(--soft-border);min-width:0;min-height:76px;color:var(--foreground);align-items:center;gap:10px;padding:13px;text-decoration:none;display:flex}.transfer-links>a:hover,.transfer-links>a:focus-visible{color:var(--background);background:var(--foreground)}.transfer-links svg{flex:none;width:17px;height:17px}.transfer-links span{gap:4px;min-width:0;display:grid}.transfer-links strong{font-size:10px;line-height:1.35}.transfer-links small{color:var(--muted);font-size:9px;line-height:1.35}.transfer-links>a:hover small,.transfer-links>a:focus-visible small{color:inherit}.home-resources{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);align-items:stretch;gap:16px;margin-top:16px;display:grid}.cli-download{border:1px solid var(--soft-border);background:var(--background);align-content:start;gap:12px;padding:16px;display:grid}.cli-download h2{letter-spacing:-.025em;margin:0;font-size:16px;line-height:1.4}.cli-download>div:first-child>p:not(.eyebrow){color:var(--muted);margin:10px 0 0;font-size:11px;line-height:1.6}.cli-download-actions{flex-wrap:wrap;align-items:center;gap:8px 12px;display:flex}.cli-download-primary{border:1px solid var(--foreground);min-height:44px;color:var(--background);background:var(--foreground);align-items:center;gap:8px;padding:9px 12px;font-size:12px;text-decoration:none;display:flex}a.cli-download-primary:hover{color:var(--foreground);background:var(--background)}.cli-download-primary.loading{color:var(--muted);border-color:var(--soft-border);background:var(--panel-tint)}.cli-download-primary svg{flex:none;width:17px;height:17px}.cli-download-primary span{flex-wrap:wrap;align-items:center;gap:4px 8px;display:flex}.cli-download-primary small{opacity:.72;font-size:11px}.cli-download-builds{min-width:0;color:var(--muted);flex-basis:100%;font-size:11px}.cli-download-builds summary{cursor:pointer;width:fit-content;padding:6px 0}.cli-download-alternatives{color:var(--subtle);flex-wrap:wrap;gap:8px 12px;padding-top:4px;font-size:11px;display:flex}.cli-download-alternatives a{color:var(--muted)}.cli-download-alternatives a:hover{color:var(--foreground)}.other-releases{min-height:44px;color:var(--muted);align-items:center;gap:5px;font-size:11px;display:inline-flex}.other-releases:hover{color:var(--foreground)}.relay-settings-modal{border:1px solid var(--soft-border);width:min(1080px,100% - 32px);max-width:none;max-height:calc(100dvh - 32px);color:var(--foreground);background:var(--background);margin:auto;padding:0;overflow-y:auto}.relay-settings-modal::backdrop{background:#000000a6}body:has(.relay-settings-modal[open]){overflow:hidden}.relay-settings-header{border-bottom:1px solid var(--soft-border);justify-content:space-between;align-items:center;gap:16px;padding:16px 20px;display:flex}.relay-settings-header h2{margin:0;font-size:18px}.relay-settings-close{border:1px solid var(--soft-border);cursor:pointer;background:0 0;flex:none;place-items:center;width:44px;height:44px;padding:0;display:grid}.relay-settings-close:hover{background:var(--panel-tint)}.relay-settings-close svg{width:18px;height:18px}.settings-grid{grid-template-columns:minmax(0,1fr);gap:14px;margin:0;padding:20px;display:grid}.settings-grid label>span{color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;font-size:10px;display:block}.settings-grid input{height:38px;font-size:11px}.settings-grid .checkbox-label{grid-column:1/-1;align-items:center;gap:9px;display:flex}.checkbox-label input{width:14px;height:14px;accent-color:var(--foreground);margin:0}.settings-grid .checkbox-label span{color:var(--muted);letter-spacing:0;text-transform:none;margin:0;font-size:10px}.home-reviews{border:1px solid var(--soft-border);background:var(--background);margin-top:16px}.home-reviews>summary{min-height:44px;color:var(--muted);cursor:pointer;justify-content:space-between;align-items:center;gap:16px;padding:11px 14px;font-size:10px;list-style:none;display:flex}.home-reviews>summary::-webkit-details-marker{display:none}.home-reviews-score{align-items:center;gap:9px;min-width:0;display:flex}.home-reviews-score>span:first-child{color:var(--foreground);letter-spacing:.08em}.home-reviews-score strong{color:var(--foreground);font-size:11px}.home-reviews-action{color:var(--foreground);text-decoration:underline;-webkit-text-decoration-color:var(--soft-border);text-decoration-color:var(--soft-border);text-underline-offset:3px;white-space:nowrap}.home-reviews-action:before{content:"+ "}.home-reviews[open] .home-reviews-action:before{content:"− "}.home-reviews[open]>summary{border-bottom:1px solid var(--soft-border)}.home-reviews-body>p{border-bottom:1px dotted var(--soft-border);color:var(--muted);margin:0;padding:13px 14px;font-size:10px;line-height:1.5}.home-review-list{grid-template-columns:repeat(2,minmax(0,1fr));max-height:420px;margin:0;padding:0;list-style:none;display:grid;overflow-y:auto}.home-review-list>li{border-bottom:1px dotted var(--soft-border);min-width:0}.home-review-list>li:nth-child(odd){border-right:1px dotted var(--soft-border)}.home-review-list blockquote{grid-template-rows:1fr auto;gap:16px;min-height:112px;margin:0;padding:16px;display:grid}.home-review-list blockquote>p{color:var(--foreground);margin:0;font-size:11px;line-height:1.55}.home-review-list footer{color:var(--muted);justify-content:space-between;align-items:center;gap:12px;font-size:9px;display:flex}.home-review-list cite{color:var(--foreground);text-overflow:ellipsis;white-space:nowrap;font-style:normal;font-weight:700;overflow:hidden}.home-review-meta{flex:none;align-items:center;gap:10px;display:flex}.home-review-list time{color:var(--muted);white-space:nowrap}.home-review-rating{color:var(--foreground);letter-spacing:.08em;white-space:nowrap}.site-footer{color:var(--subtle);letter-spacing:.04em;justify-content:space-between;align-items:center;padding:18px 0;font-size:10px;display:flex;position:relative}.site-footer a,.footer-relay-link,.footer-theme-toggle,.tools-menu summary{color:var(--foreground);text-decoration:underline;-webkit-text-decoration-color:var(--soft-border);text-decoration-color:var(--soft-border);text-underline-offset:3px}.site-footer a:hover,.site-footer a:focus-visible,.footer-relay-link:hover,.footer-relay-link:focus-visible,.footer-theme-toggle:hover,.footer-theme-toggle:focus-visible,.tools-menu summary:hover,.tools-menu summary:focus-visible{text-decoration-color:currentColor}.site-footer-links{flex-wrap:wrap;align-items:center;gap:8px;display:flex}.footer-theme-toggle,.footer-relay-link{font:inherit;letter-spacing:inherit;cursor:pointer;background:0 0;border:0;padding:0}.tools-menu{position:relative}.tools-menu summary{cursor:pointer;list-style:none}.tools-menu summary::-webkit-details-marker{display:none}.tools-menu summary:before{content:"+ "}.tools-menu[open] summary:before{content:"− "}.tools-menu ul{z-index:20;border:1px solid var(--foreground);background:var(--background);width:max-content;min-width:340px;box-shadow:4px 4px 0 color-mix(in srgb, var(--foreground) 14%, transparent);margin:0;padding:0;list-style:none;position:absolute;bottom:calc(100% + 8px);right:0}.tools-menu li+li{border-top:1px dotted var(--soft-border)}.tools-menu li a{grid-template-columns:116px minmax(0,1fr);gap:14px;padding:8px 10px;text-decoration:none;display:grid}.tools-menu li a:hover,.tools-menu li a:focus-visible{background:var(--panel-tint)}.tools-menu strong{color:var(--foreground);text-align:right;font-weight:700}.home-blog-teaser{border:1px solid var(--soft-border);background:var(--background)}.home-blog-heading{border-bottom:1px solid var(--soft-border);grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px 16px;min-height:44px;padding:14px 16px;display:grid}.home-blog-heading h2{letter-spacing:-.025em;margin:0;font-size:16px;line-height:1.4}.home-blog-heading,.home-blog-list a{text-decoration:none}.home-blog-heading>span{white-space:nowrap;font-size:11px}.home-blog-heading svg,.home-blog-list svg{width:14px;height:14px}.home-blog-list{display:grid}.home-blog-list a{grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;min-width:0;min-height:44px;padding:10px 16px;display:grid}.home-blog-list a+a{border-top:1px solid var(--soft-border)}.home-blog-heading:hover,.home-blog-heading:focus-visible,.home-blog-list a:hover,.home-blog-list a:focus-visible{color:var(--background);background:var(--foreground)}.home-blog-list small{color:var(--muted);white-space:nowrap;font-size:10px}.home-blog-list strong{letter-spacing:-.025em;font-size:12px;line-height:1.35}.home-blog-list a:hover small,.home-blog-list a:focus-visible small{color:inherit}.blog-shell{min-height:100vh;color:var(--foreground);background:var(--canvas)}.site-shell.docs-transfer-header{border-bottom:1px solid var(--soft-border);padding-bottom:0}.docs-header-actions{color:var(--muted);flex-wrap:wrap;align-items:center;gap:4px 20px;padding:8px 0;font-size:11px;display:flex}.docs-header-actions button{min-height:44px;color:inherit;cursor:pointer;background:0 0;border:0;align-items:center;gap:6px;padding:0;text-decoration:none;display:inline-flex}.docs-header-actions button:disabled{opacity:.5;cursor:default}.docs-header-actions button:focus-visible{color:var(--foreground)}.docs-header-actions svg{width:14px;height:14px}.blog-site-header-inner,.blog-main,.article-main,.blog-footer{width:min(1180px,100% - 32px);margin:0 auto}.blog-shell>.transfer-links{width:min(1180px,100% - 32px);margin:52px auto 0}.blog-shell>.transfer-links+.blog-footer{margin-top:0}.blog-site-header{z-index:50;padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--foreground);background:var(--canvas);position:sticky;top:0}.blog-site-header-inner{justify-content:space-between;align-items:center;min-height:92px;display:flex}.blog-brand{align-items:center;gap:13px;min-height:44px;text-decoration:none;display:flex}.blog-brand img{border:1px solid var(--foreground);object-fit:cover;width:110px;height:54px;display:block}.blog-brand span{gap:4px;display:grid}.blog-brand small{color:var(--muted);letter-spacing:.12em;text-transform:uppercase;font-size:9px}.blog-brand strong{letter-spacing:-.04em;font-size:16px}.blog-site-header nav{align-items:center;display:flex}.blog-site-header nav a,.blog-site-header nav button{border:1px solid var(--foreground);min-height:44px;color:var(--foreground);text-transform:uppercase;cursor:pointer;background:0 0;align-items:center;gap:8px;padding:9px 12px;font-size:10px;text-decoration:none;display:inline-flex}.blog-site-header nav>*+*{border-left:0}.blog-site-header nav a:hover,.blog-site-header nav a:focus-visible,.blog-site-header nav button:hover,.blog-site-header nav button:focus-visible{color:var(--background);background:var(--foreground)}.blog-site-header nav svg,.back-to-blog svg,.article-transfer-card svg,.blog-post-navigation svg{width:14px;height:14px}.blog-main{max-width:860px}.blog-index-header{padding:32px 0}.blog-index-header h1{letter-spacing:-.065em;margin:0;font-size:clamp(36px,5vw,54px);line-height:1.1}.blog-index-header p{max-width:60ch;color:var(--muted);margin:18px 0 0;font-size:14px;line-height:1.8}.blog-post-list{grid-template-columns:repeat(3,minmax(0,1fr));gap:56px 24px;padding-bottom:56px;display:grid}.blog-entry{min-width:0}.blog-entry-link{flex-direction:column;align-items:flex-start;gap:12px;height:100%;text-decoration:none;display:flex}.blog-entry h2{letter-spacing:-.035em;margin:0;font-size:clamp(18px,1.8vw,22px);line-height:1.4}.blog-entry-link:focus-visible h2{text-underline-offset:5px;text-decoration:underline}@media (hover:hover) and (pointer:fine){.blog-entry-link:hover h2{text-underline-offset:5px;text-decoration:underline}}.blog-entry-link>p{color:var(--muted);flex:1;margin:0;font-size:12px;line-height:1.7}.blog-entry-link>time{color:var(--muted);font-size:11px;line-height:1.6}.blog-entry-link>img{aspect-ratio:1;background:var(--panel-tint);width:100%;height:auto;margin-bottom:6px;display:block}@media (width>=761px) and (width<=1000px){.blog-post-list{grid-template-columns:repeat(2,minmax(0,1fr))}}.blog-visual{background:linear-gradient(var(--panel-tint) 1px, transparent 1px), linear-gradient(90deg, var(--panel-tint) 1px, transparent 1px), var(--canvas);background-size:24px 24px;place-items:center;min-height:250px;padding:34px;display:grid;overflow:hidden}.blog-visual.large{min-height:440px}.overview-visual{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground);background:var(--background);grid-template-columns:repeat(3,minmax(0,1fr));width:min(100%,650px);display:grid}.overview-visual>span{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);text-align:center;align-content:center;place-items:center;gap:9px;min-height:150px;padding:18px 10px;display:grid}.overview-visual>span:nth-child(2){color:var(--background);background:var(--foreground)}.overview-visual svg{width:28px;height:28px}.overview-visual small{color:var(--muted);text-transform:uppercase;font-size:8px}.overview-visual>span:nth-child(2) small{color:inherit}.overview-visual strong{letter-spacing:-.04em;text-transform:uppercase;font-size:13px}.overview-visual>i{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);letter-spacing:.12em;text-transform:uppercase;grid-column:1/-1;place-items:center;min-height:42px;font-size:9px;font-style:normal;display:grid}.relay-visual{grid-template-columns:auto minmax(34px,1fr) auto minmax(34px,1fr) auto;align-items:center;width:min(100%,630px);display:grid}.visual-node{border:1px solid var(--foreground);background:var(--background);place-items:center;gap:7px;width:86px;height:86px;display:grid}.visual-node svg{width:26px;height:26px}.visual-node small{color:var(--muted);text-transform:uppercase;font-size:9px}.relay-node{color:var(--background);background:var(--foreground)}.relay-node small{color:inherit}.visual-line{background:var(--soft-border);height:1px;position:relative;overflow:hidden}.visual-line i{background:var(--foreground);width:22%;height:5px;animation:2.2s linear infinite relay-packet;position:absolute;top:-2px;left:0}@keyframes relay-packet{0%{transform:translate(-100%)}to{transform:translate(520%)}}.code-visual{grid-template-columns:minmax(0,1fr) auto minmax(160px,.6fr);align-items:center;gap:18px;width:min(100%,620px);display:grid}.code-visual>div{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground);grid-template-columns:1fr 1fr;display:grid}.code-visual>div span{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);background:var(--background);text-align:center;padding:12px 14px;font-size:11px}.code-visual>svg{width:20px}.derived-key{border:1px solid var(--foreground);min-height:78px;color:var(--background);background:var(--foreground);text-align:center;justify-content:center;align-items:center;gap:10px;font-size:10px;display:flex}.derived-key svg{width:20px}.handshake-visual{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground);background:var(--background);grid-template-columns:minmax(90px,.7fr) minmax(130px,1.4fr) minmax(90px,.7fr);width:min(100%,650px);display:grid}.handshake-party,.handshake-exchange,.handshake-confirmation{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground)}.handshake-party{text-align:center;align-content:center;place-items:center;gap:8px;min-height:148px;padding:14px 8px;display:grid}.handshake-party small,.handshake-party i{color:var(--muted);text-transform:uppercase;font-size:8px;font-style:normal}.handshake-party strong{border:1px solid var(--foreground);place-items:center;width:48px;height:48px;font-size:20px;display:grid}.handshake-exchange{background:color-mix(in srgb, var(--canvas) 84%, var(--foreground));grid-template-rows:1fr auto 1fr;align-items:center;min-height:148px;display:grid}.handshake-exchange>i,.handshake-exchange>strong{text-align:center;text-transform:uppercase;justify-content:center;align-items:center;gap:7px;font-size:8px;font-style:normal;display:flex}.handshake-exchange>i svg{width:14px;height:14px}.handshake-exchange>strong{min-height:46px;color:var(--background);background:var(--foreground)}.handshake-exchange>strong svg{width:16px;height:16px}.handshake-confirmation{letter-spacing:.08em;text-align:center;text-transform:uppercase;grid-column:1/-1;justify-content:center;align-items:center;gap:9px;min-height:44px;padding:8px;font-size:8px;display:flex}.handshake-confirmation svg{width:15px;height:15px}.browser-visual{border:1px solid var(--foreground);background:var(--background);width:min(100%,540px);box-shadow:10px 10px 0 color-mix(in srgb, var(--foreground) 12%, transparent)}.mock-browser-bar{border-bottom:1px solid var(--foreground);align-items:center;gap:6px;min-height:36px;padding:7px 10px;display:flex}.mock-browser-bar i{border:1px solid var(--foreground);border-radius:50%;width:7px;height:7px}.mock-browser-bar span{color:var(--muted);margin-left:auto;font-size:8px}.mock-browser-body{gap:10px;padding:18px;display:grid}.mock-browser-body>span,.mock-browser-body>strong{border:1px dashed var(--soft-border);justify-content:center;align-items:center;gap:8px;min-height:44px;font-size:10px;display:flex}.mock-browser-body>strong{color:var(--background);background:var(--foreground);border-style:solid}.mock-browser-body svg{width:14px;height:14px}.mock-browser-body code{border:1px solid var(--soft-border);color:var(--muted);text-overflow:ellipsis;white-space:nowrap;padding:11px;font-size:9px;overflow:hidden}.bridge-visual{grid-template-columns:120px minmax(70px,1fr) 120px;align-items:center;width:min(100%,570px);display:grid}.bridge-visual>span{border:1px solid var(--foreground);background:var(--background);place-items:center;gap:10px;min-height:130px;display:grid}.bridge-visual>span:last-child{color:var(--background);background:var(--foreground)}.bridge-visual>span svg{width:32px;height:32px}.bridge-visual small{text-transform:uppercase;font-size:9px}.bridge-visual>div{border-top:1px solid var(--foreground);border-bottom:1px solid var(--foreground);justify-content:space-around;align-items:center;padding:8px 5px;display:flex}.bridge-visual>div i{letter-spacing:.1em;font-size:9px}.bridge-visual>div svg{width:18px;height:18px}.stored-visual{gap:12px;width:min(100%,550px);display:grid}.stored-file,.stored-link,.stored-expiry{border:1px solid var(--foreground);background:var(--background);align-items:center;gap:10px;min-height:52px;padding:10px 14px;font-size:10px;display:flex}.stored-file{width:62%}.stored-file i{color:var(--muted);font-style:normal}.stored-link{justify-self:end;width:84%}.stored-link strong{color:var(--background);background:var(--foreground);margin-left:auto;padding:6px 8px}.stored-expiry{color:var(--background);background:var(--foreground);justify-content:center}.stored-expiry i{opacity:.55}.release-visual,.derp-visual,.ssh-visual,.ssh-release-visual,.update-release-visual{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground);background:var(--background);grid-template-columns:repeat(3,minmax(0,1fr));width:min(100%,650px);display:grid}.release-visual>span,.derp-visual>span,.ssh-visual>span,.ssh-release-visual>span,.update-release-visual>span{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);text-align:center;align-content:center;place-items:center;gap:9px;min-height:150px;padding:18px 10px;display:grid}.release-visual>span:nth-child(2),.derp-visual>span:nth-child(2),.ssh-visual>span:nth-child(2),.ssh-release-visual>span:nth-child(2),.update-release-visual>span:nth-child(2){color:var(--background);background:var(--foreground)}.release-visual svg,.derp-visual svg,.ssh-visual svg,.ssh-release-visual svg,.update-release-visual svg{width:28px;height:28px}.release-visual small,.derp-visual small,.ssh-visual small,.ssh-release-visual small,.update-release-visual small{color:var(--muted);text-transform:uppercase;font-size:8px}.release-visual>span:nth-child(2) small,.derp-visual>span:nth-child(2) small,.ssh-visual>span:nth-child(2) small,.ssh-release-visual>span:nth-child(2) small,.update-release-visual>span:nth-child(2) small{color:inherit}.release-visual strong,.derp-visual strong,.ssh-visual strong,.ssh-release-visual strong,.update-release-visual strong{letter-spacing:-.04em;text-transform:uppercase;font-size:13px}.release-visual>i,.derp-visual>i,.ssh-visual>i,.ssh-release-visual>i,.update-release-visual>i{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);letter-spacing:.09em;text-align:center;text-transform:uppercase;grid-column:1/-1;place-items:center;min-height:44px;padding:8px;font-size:8px;font-style:normal;display:grid}.article-transfer-actions>a:first-child,.blog-not-found>a{border:1px solid var(--foreground);min-height:48px;color:var(--background);background:var(--foreground);text-transform:uppercase;align-items:center;gap:9px;padding:10px 14px;font-size:10px;font-weight:750;text-decoration:none;display:inline-flex}.article-transfer-actions{gap:7px;display:grid}.article-transfer-actions>a:not(:first-child){color:var(--foreground);text-align:right;-webkit-text-decoration-color:var(--soft-border);text-decoration-color:var(--soft-border);text-underline-offset:3px;text-transform:uppercase;font-size:9px}.article-transfer-actions>a:not(:first-child):hover{text-decoration-color:currentColor}.blog-footer{border-top:1px solid var(--soft-border);min-height:92px;color:var(--muted);justify-content:space-between;align-items:center;margin-top:52px;font-size:9px;display:flex}.blog-footer nav{gap:18px;display:flex}.blog-footer a{min-height:44px;color:var(--foreground);align-items:center;display:inline-flex}.article-main{padding-top:28px}.back-to-blog{min-height:44px;color:var(--muted);align-items:center;gap:8px;font-size:14px;line-height:1.5;display:inline-flex}.back-to-blog:hover{color:var(--foreground)}.blog-article-header{max-width:860px;padding:12px 0 32px;position:relative}.blog-article-header h1{letter-spacing:-.045em;text-wrap:balance;max-width:28ch;margin:0;font-size:clamp(30px,4vw,46px);line-height:1.15}.article-dek{max-width:760px;color:var(--muted);margin:16px 0 12px;font-size:15px;line-height:1.7}.article-byline{color:var(--subtle);flex-wrap:wrap;gap:7px;font-size:12px;line-height:1.5;display:flex}.blog-article>.blog-visual{border:1px solid var(--foreground);min-height:500px}.blog-article-cover{border:1px solid var(--foreground);background:var(--canvas);margin:0;overflow:hidden}.blog-article-cover img{aspect-ratio:40/21;object-fit:cover;width:100%;height:auto;display:block}.blog-article-visual-cover>.blog-visual{min-height:500px}.blog-article-layout{grid-template-columns:240px minmax(0,720px);justify-content:center;gap:56px;padding:64px 0 28px;display:grid}.blog-article-layout.is-short{grid-template-columns:minmax(0,720px)}.blog-figure{margin:2rem 0}.blog-figure img{width:100%;height:auto;display:block}.blog-figure figcaption{color:var(--muted);margin-top:.9rem;font-size:13px;line-height:1.65}.security-diagram{border:1px solid var(--soft-border);background:var(--canvas);color:var(--foreground);margin:2rem 0;padding:clamp(1rem,4vw,2rem)}.security-relay-route{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:.5rem;display:grid}.security-device{text-align:center;flex-direction:column;align-items:center;gap:.75rem;min-width:0;display:flex}.security-device>svg{stroke-width:1.5px;width:2.5rem;height:2.5rem}.security-device strong,.security-handshake strong{font-size:.875rem;line-height:1.5}.security-device span,.security-handshake-keys span,.security-handshake-messages>span{color:var(--muted);justify-content:center;align-items:center;gap:.375rem;font-size:.875rem;line-height:1.5;display:flex}.security-device span svg{flex-shrink:0;width:1rem;height:1rem}.security-connection{color:var(--muted);justify-items:center;gap:.5rem;display:grid}.security-connection svg{width:1.125rem;height:1.125rem}.security-connection span{text-align:center;max-width:5rem;font-size:.875rem;line-height:1.5}.security-connection>svg:last-child{transform:rotate(-90deg)}.security-handshake-peers,.security-handshake-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;display:grid}.security-handshake-messages{border-top:1px dashed var(--soft-border);border-bottom:1px dashed var(--soft-border);text-align:center;justify-items:center;gap:.5rem;margin:1.5rem 0;padding:1rem 0;display:grid}.security-handshake-keys>div{text-align:center;align-content:start;justify-items:center;gap:.5rem;display:grid}.security-handshake-keys svg{width:2rem;height:2rem}.security-diagram figcaption{color:var(--muted);text-align:center;margin-top:1.5rem;font-size:.875rem;line-height:1.6}@media (width<=600px){.security-relay-route{grid-template-columns:minmax(0,1fr);gap:1.25rem}.security-connection{grid-template-columns:auto auto auto;align-items:center}.security-connection span{max-width:none}.security-connection>svg:last-child{transform:none}.security-randomness{flex-wrap:wrap}}.article-related-links{border-top:1px solid var(--soft-border);gap:12px;margin-top:40px;padding-top:24px;display:grid}.article-related-links a{text-underline-offset:4px;justify-content:space-between;align-items:center;gap:16px;min-height:44px;font-size:13px;display:flex}.article-related-links svg{flex:none;width:16px;height:16px}.article-rail{border:1px solid var(--soft-border);background:var(--background);align-self:start;padding:18px;position:sticky;top:24px}.article-rail-summary>span{width:40px;height:40px;color:var(--background);background:var(--foreground);place-items:center;margin-bottom:24px;display:grid}.article-rail-summary{gap:14px;display:grid}.article-rail-summary svg{width:17px;height:17px}.article-rail p{color:var(--muted);letter-spacing:.12em;margin:0 0 9px;font-size:9px}.article-rail-summary strong{font-size:11px;font-weight:550;line-height:1.65}.article-toc{border-top:1px solid var(--soft-border);margin-top:22px;padding-top:18px}.article-toc ol{gap:9px;margin:0;padding:0;list-style:none;display:grid}.article-toc a{color:var(--muted);text-underline-offset:3px;font-size:9px;line-height:1.45;text-decoration-color:#0000;display:block}.article-toc a:hover,.article-toc a:focus-visible{color:var(--foreground);text-decoration-color:currentColor}.article-toc a[aria-current=location]{color:var(--foreground);font-weight:700;text-decoration-color:currentColor}.blog-article-body{min-width:0}.blog-article-body>p,.blog-article-body>ul{color:var(--foreground);margin:0 0 25px;font-size:15px;line-height:1.85}.blog-article-body>p:first-child:first-letter{float:left;margin:5px 10px 0 0;font-size:54px;font-weight:750;line-height:.78}.blog-article-body h2{letter-spacing:-.055em;margin:50px 0 18px;font-size:clamp(25px,4vw,34px);line-height:1.12}.blog-article-body h2.is-small{letter-spacing:-.025em;margin:32px 0 14px;font-size:20px;line-height:1.3}.blog-article-body ul{padding-left:24px}.blog-article-body li{margin-bottom:9px;padding-left:4px}.blog-callout{border:1px solid var(--foreground);background:var(--panel-tint);margin:36px 0;padding:24px}.blog-callout>span{color:var(--muted);letter-spacing:.13em;font-size:9px;font-weight:750}.blog-callout h3{letter-spacing:-.04em;margin:9px 0 12px;font-size:21px}.blog-callout p{color:var(--muted);margin:0;font-size:12px;line-height:1.75}.blog-code-block{border:1px solid var(--foreground);background:var(--background);margin:34px 0}.blog-code-block figcaption{border-bottom:1px solid var(--soft-border);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;padding:10px 13px;font-size:9px}.blog-code-block pre{font:inherit;margin:0;padding:20px;overflow-x:auto}.blog-code-block code{font-size:12px;line-height:1.75}.blog-code-details{border:1px solid var(--foreground);background:var(--background);margin:12px 0}.blog-code-details summary{cursor:pointer;padding:14px 16px;font-size:12px;font-weight:750;line-height:1.5;list-style-position:inside}.blog-code-details[open] summary{border-bottom:1px solid var(--soft-border)}.blog-code-details pre{font:inherit;margin:0;padding:20px;overflow-x:auto}.blog-code-details code{font-size:12px;line-height:1.75}.blog-table-block{border:1px solid var(--foreground);background:var(--background);max-width:100%;margin:34px 0}.blog-table-caption{color:var(--background);background:var(--foreground);letter-spacing:.09em;text-transform:uppercase;margin:0;padding:13px 15px;font-size:10px;font-weight:750;line-height:1.5}.blog-table-legend{border-bottom:1px solid var(--foreground);color:var(--muted);font-size:10px;line-height:1.45}.blog-table-status-key{grid-template-columns:18px minmax(0,1fr);gap:7px 9px;padding:13px 15px;display:grid}.blog-status-indicator{width:17px;height:17px;color:var(--foreground);flex:0 0 17px;place-items:center;display:inline-grid;position:relative}.blog-status-indicator svg{width:17px;height:17px;position:absolute}.blog-status-indicator.is-partial .blog-status-fill{clip-path:inset(0 50% 0 0)}.blog-table-terms{border-top:1px solid var(--soft-border);grid-template-columns:repeat(2,minmax(0,1fr));margin:0;display:grid}.blog-table-terms>div{border-right:1px solid var(--soft-border);border-bottom:1px solid var(--soft-border);grid-template-columns:auto minmax(0,1fr);gap:6px;min-width:0;padding:11px 12px;display:grid}.blog-table-terms>div:nth-child(2n){border-right:0}.blog-table-terms>div:last-child:nth-child(odd){grid-column:1/-1}.blog-table-terms>div:last-child,.blog-table-terms>div:nth-last-child(2):nth-child(odd){border-bottom:0}.blog-table-terms dt{color:var(--foreground);font-weight:800}.blog-table-terms dd{margin:0}.blog-table-qualifiers{border-top:1px solid var(--soft-border)}.blog-table-qualifiers summary{color:var(--foreground);cursor:pointer;padding:11px 15px;font-weight:750;list-style-position:inside}.blog-table-qualifiers[open] summary{border-bottom:1px solid var(--soft-border)}.blog-table-qualifiers ul{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;padding:0;list-style:none;display:grid}.blog-table-qualifiers li{border-right:1px solid var(--soft-border);border-bottom:1px solid var(--soft-border);grid-template-columns:minmax(95px,.7fr) minmax(0,1.3fr);gap:7px;min-width:0;padding:9px 12px;display:grid}.blog-table-qualifiers li:nth-child(2n){border-right:0}.blog-table-qualifiers li:last-child,.blog-table-qualifiers li:nth-last-child(2):nth-child(odd){border-bottom:0}.blog-table-qualifiers a{color:var(--foreground);font-weight:700}.blog-table-scroll{overscroll-behavior-inline:contain;overscroll-behavior-block:contain;scrollbar-gutter:stable;max-width:100%;max-height:min(72vh,760px);overflow:auto}.blog-table-scroll:focus-visible{outline:2px solid var(--foreground);outline-offset:3px}.blog-comparison-table{border-spacing:0;border-collapse:collapse;width:max-content;min-width:100%;font-size:11px;line-height:1.5}.blog-visually-hidden{clip:rect(0 0 0 0);white-space:nowrap;border:0;width:1px;height:1px;margin:-1px;padding:0;position:absolute;overflow:hidden}.blog-comparison-table th,.blog-comparison-table td{border-right:1px solid var(--soft-border);border-bottom:1px solid var(--soft-border);text-align:left;vertical-align:middle;min-width:180px;max-width:260px;padding:11px 12px}.blog-comparison-table th:last-child,.blog-comparison-table td:last-child{border-right:0}.blog-comparison-table tbody tr:last-child th,.blog-comparison-table tbody tr:last-child td{border-bottom:0}.blog-comparison-table thead th{z-index:3;color:var(--background);background:var(--foreground);box-shadow:0 1px 0 var(--foreground);letter-spacing:.06em;white-space:nowrap;font-size:9px;font-weight:700;position:sticky;top:0}.blog-comparison-table tbody th{z-index:1;background:var(--background);min-width:145px;max-width:175px;font-weight:650;position:sticky;left:0}.blog-comparison-table tbody td{color:var(--muted)}.is-short .blog-table-scroll:has(>.is-timing-table){scrollbar-gutter:auto;max-height:none}.is-short .blog-comparison-table.is-timing-table{table-layout:fixed;width:100%}.is-short .is-timing-table col:first-child{width:46%}.is-short .is-timing-table col:nth-child(2){width:28%}.is-short .is-timing-table col:nth-child(3){width:26%}.is-short .is-timing-table th,.is-short .is-timing-table td{overflow-wrap:anywhere;white-space:normal;min-width:0;max-width:none;padding:11px 8px}.blog-comparison-table .is-indicator-column{text-align:center;width:72px;min-width:72px;max-width:72px;padding-left:6px;padding-right:6px}.blog-comparison-table td.is-indicator-column .blog-status-indicator{margin:0 auto}.blog-comparison-table thead th:first-child{z-index:4;position:sticky;left:0}.blog-comparison-table tbody tr:nth-child(2n) td,.blog-comparison-table tbody tr:nth-child(2n) th{background:var(--panel-tint)}.blog-comparison-table tbody tr:hover td,.blog-comparison-table tbody tr:hover th{background:color-mix(in srgb, var(--foreground) 8%, var(--background))}.blog-comparison-table tbody tr.is-highlighted th{box-shadow:inset 4px 0 0 var(--foreground)}.blog-comparison-table tbody tr.is-highlighted td,.blog-comparison-table tbody tr.is-highlighted th{background:var(--panel-tint)}.blog-comparison-table a{text-underline-offset:3px;text-decoration-thickness:1px}.blog-related-notes{border-top:1px solid var(--foreground);margin-top:58px;padding-top:28px}.blog-related-notes h2{margin:0 0 20px;font-size:27px}.blog-related-notes>div{border-top:1px solid var(--soft-border);border-left:1px solid var(--soft-border);grid-template-columns:1fr 1fr;display:grid}.blog-related-notes a{border-right:1px solid var(--soft-border);border-bottom:1px solid var(--soft-border);grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:8px 14px;min-width:0;min-height:176px;padding:18px;text-decoration:none;display:grid}.blog-related-notes span,.blog-related-notes small{color:var(--muted);font-size:9px}.blog-related-notes strong,.blog-related-notes small{grid-column:1}.blog-related-notes strong{font-size:14px;line-height:1.35}.blog-related-notes small{line-height:1.55}.blog-related-notes svg{grid-area:1/2/4;width:14px;height:14px}.blog-related-notes a:hover,.blog-related-notes a:focus-visible{color:var(--background);background:var(--foreground)}.blog-related-notes a:hover span,.blog-related-notes a:hover small,.blog-related-notes a:focus-visible span,.blog-related-notes a:focus-visible small{color:inherit}.article-transfer-card{border:1px solid var(--foreground);background:var(--background);grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:22px;margin-top:58px;padding:24px;display:grid}.article-transfer-card h2{margin:0;font-size:25px}.article-transfer-card>div>p:last-child{color:var(--muted);margin:8px 0 0;font-size:10px;line-height:1.55}.article-transfer-actions{min-width:152px}.blog-post-navigation{border-top:1px solid var(--foreground);border-left:1px solid var(--foreground);grid-template-columns:1fr 1fr;margin-top:34px;display:grid}.blog-post-navigation>a,.blog-post-navigation>span{border-right:1px solid var(--foreground);border-bottom:1px solid var(--foreground);min-height:110px}.blog-post-navigation>a{align-content:center;gap:8px;padding:18px;text-decoration:none;display:grid}.blog-post-navigation>a:last-child{text-align:right}.blog-post-navigation small{color:var(--muted);text-transform:uppercase;align-items:center;gap:7px;font-size:9px;display:flex}.blog-post-navigation>a:last-child small{justify-content:flex-end}.blog-post-navigation strong{letter-spacing:-.025em;font-size:14px}.blog-post-navigation>a:hover,.blog-post-navigation>a:focus-visible{color:var(--background);background:var(--foreground)}.blog-post-navigation>a:hover small,.blog-post-navigation>a:focus-visible small{color:inherit}.blog-not-found{align-content:center;justify-items:start;min-height:calc(100vh - 240px);display:grid}.blog-not-found>span{color:var(--muted);letter-spacing:.16em;font-size:11px}.blog-not-found h1{letter-spacing:-.075em;margin:12px 0;font-size:clamp(42px,8vw,82px)}.blog-not-found p{color:var(--muted);margin:0 0 28px;font-size:13px}@media (width<=760px){.site-shell{width:auto;margin-right:max(10px, env(safe-area-inset-right));margin-left:max(10px, env(safe-area-inset-left));padding-top:max(12px, env(safe-area-inset-top));padding-bottom:max(24px, env(safe-area-inset-bottom))}.relay-settings-modal{width:calc(100% - max(10px, env(safe-area-inset-left)) - max(10px, env(safe-area-inset-right)))}.site-header{grid-template-columns:96px minmax(0,1fr);align-items:start;gap:12px;padding-bottom:18px}.donation-banner{grid-template-columns:minmax(0,1fr) auto;margin-bottom:16px}.donation-copy{gap:9px;padding:10px 11px}.donation-copy p{font-size:11px;line-height:1.45}.donation-detail{display:none}.donation-banner>a{border-top:0;border-left:1px solid var(--foreground);min-width:88px;min-height:48px;padding:10px 12px}.brand-illustration{width:100%}.site-header .eyebrow{margin-bottom:5px;font-size:9px;line-height:1.45}h1,.site-title{letter-spacing:-.055em;font-size:clamp(24px,7.2vw,30px);line-height:1.02}.task-launcher{padding:20px}.task-launcher-heading{margin-bottom:20px}.task-launcher-grid{grid-template-columns:minmax(0,1fr);gap:10px}.task-card{grid-template-columns:22px minmax(0,1fr) 16px;gap:14px;min-height:96px;padding:18px 16px}.task-card-icon{width:22px;height:22px}.task-card strong{font-size:16px}.task-card small{font-size:11px}.task-navigation{margin-bottom:8px}.task-switcher{grid-template-columns:repeat(2,minmax(0,1fr));display:grid}.transfer-links{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{min-height:0;padding:20px}.panel-heading{gap:12px;margin-bottom:20px}.panel-heading h2{font-size:var(--panel-title-size)}.panel-heading p{font-size:12px}.ssh-panel{padding:16px}.ssh-heading{grid-template-columns:auto minmax(0,1fr)}.ssh-role{grid-column:2;justify-self:start}.ssh-join-form,.ssh-actions{grid-template-columns:1fr}.ssh-join-form>.primary-button{width:100%;min-height:48px}.ssh-terminal{height:52vh;min-height:300px}.drop-zone,.text-composer textarea{min-height:128px}.drop-zone{font-size:14px}.drop-zone small{font-size:11px}.drop-desktop-copy{display:none}.drop-mobile-copy{display:inline}.file-list li{min-height:48px;font-size:11px}.list-action{width:44px;height:44px}.field-label{margin-top:18px;margin-bottom:8px;font-size:11px}input{height:48px;font-size:16px}.stored-expiration-control select{font-size:16px}textarea{min-height:160px;font-size:16px}.text-composer-meta{font-size:11px}.direct-share-row .secondary-button{min-height:48px}.field-help{margin-top:9px;font-size:11px;line-height:1.6}.primary-button,.secondary-button{min-height:48px;font-size:12px}.received-text pre{font-size:14px}.primary-button{margin-top:18px}.panel>.primary-button{min-height:52px}.selection-summary,.completed-count,.completed-files,.progress-block{font-size:11px}.settings-grid input{height:48px;font-size:16px}.settings-grid{grid-template-columns:1fr}.home-reviews>summary{min-height:48px}.home-review-list{grid-template-columns:1fr}.home-review-list>li:nth-child(odd){border-right:0}.home-resources{grid-template-columns:1fr;align-items:start;gap:12px}.cli-download-alternatives a{align-items:center;min-height:44px;display:inline-flex}.cli-download-builds summary{min-height:44px;padding:12px 0}.other-releases,.site-footer a,.footer-relay-link,.footer-theme-toggle,.tools-menu summary{align-items:center;min-height:44px;display:inline-flex}}@media (width<=460px){.site-shell{width:auto}.transfer-links{grid-template-columns:1fr}.site-header{grid-template-columns:88px minmax(0,1fr);position:relative}.site-footer{flex-direction:column;align-items:flex-start;gap:6px}.tools-menu ul{width:min(340px,100vw - 20px);min-width:0;left:0;right:auto}}@media (width<=760px){.blog-site-header-inner,.blog-main,.article-main,.blog-footer,.blog-shell>.transfer-links{width:auto;margin-right:max(11px, env(safe-area-inset-right));margin-left:max(11px, env(safe-area-inset-left))}.blog-site-header-inner{min-height:68px}.blog-brand img{width:68px;height:34px}.blog-brand small{display:none}.blog-brand strong{font-size:14px}.blog-site-header nav a,.blog-site-header nav button{justify-content:center;min-width:44px}.blog-site-header nav a:first-child{display:none}.blog-visual.large,.blog-article>.blog-visual,.blog-article-visual-cover>.blog-visual{min-height:340px}.blog-index-header{padding:38px 0 26px}.blog-post-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:36px 20px;padding-bottom:36px}.blog-footer{min-height:0;padding:24px 0 max(24px, env(safe-area-inset-bottom));flex-direction:column;align-items:flex-start;gap:10px}.article-main{padding-top:16px}.blog-article-header{padding:12px 0 24px}.blog-article-layout{grid-template-columns:1fr;gap:30px;padding-top:36px}.article-rail{display:block;position:static}.article-rail-summary{grid-template-columns:auto minmax(0,1fr);align-items:center}.article-rail-summary>span,.article-rail p{margin:0}.blog-article-body>p,.blog-article-body>ul{font-size:14px;line-height:1.8}.article-transfer-card{grid-template-columns:1fr}.article-transfer-actions{min-width:0}.article-transfer-actions>a:first-child{justify-content:center}}@media (width<=520px){.blog-site-header-inner{gap:8px}.blog-brand{gap:9px}.blog-brand img{width:60px;height:30px}.blog-brand strong{font-size:12px}.blog-site-header nav a,.blog-site-header nav button{padding:8px 10px;font-size:0}.blog-site-header nav svg{width:17px;height:17px}.blog-visual{min-height:220px;padding:24px 16px}.blog-visual.large,.blog-article>.blog-visual,.blog-article-visual-cover>.blog-visual{min-height:270px}.visual-node{width:62px;height:68px}.visual-node svg{width:21px;height:21px}.code-visual{grid-template-columns:1fr;gap:10px}.code-visual>svg{justify-self:center;transform:rotate(90deg)}.derived-key{min-height:54px}.bridge-visual{grid-template-columns:86px minmax(52px,1fr) 86px}.bridge-visual>span{min-height:100px}.bridge-visual>span svg{width:25px;height:25px}.stored-file,.stored-link{width:100%}.blog-footer nav{flex-wrap:wrap;gap:12px}.blog-article-body>p:first-child:first-letter{font-size:46px}.blog-callout,.article-transfer-card{padding:19px}.blog-related-notes>div{grid-template-columns:1fr}.blog-related-notes a{min-height:142px}.blog-code-block pre,.blog-code-details pre{padding:16px}.blog-table-terms,.blog-table-qualifiers ul{grid-template-columns:1fr}.blog-table-terms>div,.blog-table-qualifiers li{border-right:0;border-bottom:1px solid var(--soft-border)}.blog-table-terms>div:last-child,.blog-table-qualifiers li:nth-last-child(2):nth-child(odd){border-bottom:1px solid var(--soft-border)}.blog-table-qualifiers li:last-child{border-bottom:0}.blog-post-navigation{grid-template-columns:1fr}.blog-post-navigation>span{display:none}.blog-post-navigation>a,.blog-post-navigation>span{min-height:92px}.blog-post-navigation>a:last-child{text-align:left}.blog-post-navigation>a:last-child small{justify-content:flex-start}}@media (prefers-reduced-motion:reduce){.option-toggle-track,.option-toggle-thumb,.send-content-tabs button,.progress-track span{transition:none}.visual-line i{animation:none}}.sas-option{align-items:center;gap:.5rem;margin:1rem 0;display:flex}.sas-option input{width:auto}.sas-verification{border:1px solid var(--soft-border);background:var(--panel-tint);margin:20px 0;padding:clamp(16px,3vw,24px)}.sas-heading{align-items:flex-start;gap:12px;display:flex}.sas-verification .sas-heading>svg{width:22px;height:22px;color:var(--sas-words);flex-shrink:0;margin-top:2px}.sas-heading h3{margin:0;font-size:17px;font-weight:650;line-height:1.4}.sas-heading p{max-width:60ch;color:var(--muted);margin:8px 0 0;font-size:12px;line-height:1.65}.sas-words{color:var(--sas-words);flex-wrap:wrap;gap:10px;margin:24px 0;display:flex}.sas-word{border:1px solid var(--soft-border);background:var(--background);overflow-wrap:anywhere;min-width:0;padding:12px 16px;font-size:clamp(22px,4vw,30px);font-weight:650;line-height:1.3}.sas-actions{flex-wrap:wrap;gap:12px;display:flex}.sas-actions button{width:auto;min-height:48px;margin:0}.sas-actions .primary-button{flex:160px}.sas-actions .secondary-button{border-color:var(--soft-border);flex:0 auto;padding-left:24px;padding-right:24px;font-weight:500}
 </style>
       <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
@@ -545,7 +184,7 @@ a { text-decoration-color: rgba(215, 38, 61, 0.6); }
         <a class="cb-logo" href="/"><img src="/brand/mark.svg" alt=""><span>croc<span class="cb-bleed">-bleed</span></span></a>
         <span class="cb-tag">clean-room croc in pure Blood</span>
         <span class="cb-pqc" title="Post-quantum key exchange is not supported yet">SPAKE2 · no PQC yet</span>
-        <nav><a href="/">Home</a><a href="/blog/">Blog</a><a href="https://logicinczo.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a><a href="https://getcroc.com/" target="_blank" rel="noopener">Original croc</a></nav>
+        <nav><a href="/">Home</a><a href="/blog/">Blog</a><a href="https://logicinczo.github.io/croc-bleed/" target="_blank" rel="noopener">Docs</a><a href="https://github.com/LogicIncZo/croc-bleed" target="_blank" rel="noopener">GitHub</a></nav>
       </div>
     </div>
     <div id="root"></div>

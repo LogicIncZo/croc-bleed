@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build the croc-bleed blog from blog/posts/*.md into webdist/blog/.
 
-Replaces any upstream croc blog pages in webdist/blog (the original croc blog is
-linked out to https://getcroc.com/blog/ from our pages). Also rewrites
+Replaces any upstream croc blog pages in webdist/blog. Links to the original croc
+project (https://getcroc.com/, its blog and source) appear only as explicit
+upstream-credit links in post footers and the blog index lede. Also rewrites
 webdist/blog/feed.xml and webdist/sitemap.xml for the croc-bleed site.
 """
 from __future__ import annotations
@@ -222,11 +223,10 @@ def parse_post(path: Path) -> dict:
 
 def page(title: str, description: str, body: str, *, active: str = "blog", canonical: str = "") -> str:
     nav = [
-        ("/", "Transfer", active == "app"),
+        ("/app/", "Transfer", active == "app"),
         ("/blog/", "Blog", active == "blog"),
         ("https://logicinczo.github.io/croc-bleed/", "Docs", False),
         (REPO, "GitHub", False),
-        (ORIGINAL, "Original croc", False),
     ]
     nav_html = "".join(
         f'<a href="{href}"{" class=\"active\"" if act else ""}{" target=\"_blank\" rel=\"noopener\"" if href.startswith("http") else ""}>{label}</a>'
@@ -263,7 +263,7 @@ def page(title: str, description: str, body: str, *, active: str = "blog", canon
   <footer class="site">
     <div class="wrap row">
       <span>croc-bleed · clean-room croc in pure Blood · <a href="{SITE}/">send.cashlessconsumer.in</a></span>
-      <span><a href="https://logicinczo.github.io/croc-bleed/">docs</a> · <a href="{REPO}">source</a> · <a href="{ORIGINAL}">original croc</a> · <a href="{ORIGINAL_BLOG}">croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
+      <span><a href="https://logicinczo.github.io/croc-bleed/">docs</a> · <a href="{REPO}">source</a> · <a href="{ORIGINAL}">Upstream croc</a> · <a href="{ORIGINAL_BLOG}">Upstream croc blog</a> · <a href="/blog/feed.xml">rss</a></span>
     </div>
   </footer>
 </body>
@@ -344,7 +344,7 @@ def main() -> int:
     (OUT_DIR / "feed.xml").write_text(feed, encoding="utf-8")
 
     sitemap = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">",
-               f"  <url><loc>{SITE}/</loc></url>", f"  <url><loc>{SITE}/blog/</loc></url>"]
+               f"  <url><loc>{SITE}/</loc></url>", f"  <url><loc>{SITE}/app/</loc></url>", f"  <url><loc>{SITE}/blog/</loc></url>"]
     for p in posts:
         sitemap.append(f"  <url><loc>{SITE}/blog/{p['slug']}/</loc><lastmod>{p['date']}</lastmod></url>")
     sitemap.append("</urlset>\n")

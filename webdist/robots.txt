@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://getcroc.com/sitemap.xml
+Sitemap: https://send.cashlessconsumer.in/sitemap.xml

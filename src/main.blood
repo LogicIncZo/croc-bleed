@@ -3,7 +3,7 @@ namespace croc_bleed
 const DEFAULT_RELAY: str = "1.getcroc.com:9009"
 const DEFAULT_PASS: str = "pass123"
 
-const USAGE: str = "croc-bleed 0.0.4
+const USAGE: str = "croc-bleed 0.0.5
 
 Usage:
   croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]
