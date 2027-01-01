@@ -63,6 +63,7 @@
     <h2>Keeping it leaner</h2>
     <ul>
       <li>Run the relay on loopback and bridge browsers through the web server — one public port.</li>
+      <li>No TLS edge of your own? <code>croc-bleed setup --relay own --tunnel opentunnel</code> publishes the web port (9014) through an <code>opentunnel</code> route and stores the resulting <code>&lt;host&gt;.opentunnel.xyz</code> hostname as <code>web_public</code>. A route tunnels one TCP port, so browser transfers work through <code>/ws</code>, while direct CLI peers need the relay's five plain TCP ports (9009–9013) to be reachable (use the public <code>1.getcroc.com:9009</code> relay, LAN, or port-forwarding).</li>
       <li>Skip the TLS edge entirely if your hosting platform terminates HTTPS for you.</li>
       <li>Skip the web server if you only need CLI transfers.</li>
       <li>Everything that handles transfer bytes (relay and web server) is Blood; only the TLS terminator is outside the Blood implementation today.</li>

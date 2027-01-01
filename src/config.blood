@@ -1,0 +1,745 @@
+namespace croc_bleed
+
+/// Default public relay used when neither config nor environment sets one.
+pub const DEFAULT_RELAY: str = "1.getcroc.com:9009"
+/// Default relay password used when neither config nor environment sets one.
+pub const DEFAULT_PASS: str = "pass123"
+/// Default relay bind host.
+pub const DEFAULT_BIND: str = "127.0.0.1"
+/// Default relay control port.
+pub const DEFAULT_PORT: u16 = 9009
+/// Default web bind `HOST:PORT`.
+pub const DEFAULT_WEB_BIND: str = "127.0.0.1:9014"
+/// Default web public `HOST[:PORT]`.
+pub const DEFAULT_WEB_PUBLIC: str = "localhost:5173"
+/// Default web static directory.
+pub const DEFAULT_WEB_DIST: str = "webdist"
+/// Default informational relay mode.
+pub const DEFAULT_RELAY_MODE: str = "public"
+
+/// A recoverable config/setup failure with a human-readable message.
+@derive(Eq, Show)
+pub enum ConfigError {
+    BadJson { detail: str },
+    UnknownKey { key: str },
+    InvalidValue { key: str, value: str, reason: str },
+    Io { detail: str },
+    Usage { detail: str },
+    Tunnel { detail: str },
+}
+
+/// The message shown to the user for a config/setup failure.
+pub fn ConfigError.message(e: ConfigError) -> str {
+    match e {
+        .BadJson { detail } => "invalid config JSON: $detail",
+        .UnknownKey { key } => "unknown config key: $key",
+        .InvalidValue { key, value, reason } => "invalid value for $key: \"$value\" ($reason)",
+        .Io { detail } => "config error: $detail",
+        .Usage { detail } => "usage: $detail",
+        .Tunnel { detail } => "opentunnel setup failed: $detail (install opentunnel and ensure `opentunnel route add @ 127.0.0.1:9014` succeeds)",
+    }
+}
+
+/// Effective croc-bleed settings after defaults, config file, and env overrides.
+pub struct Config {
+    pub relay: str
+    pub pass: str
+    pub bind: str
+    pub port: u16
+    pub data_ports: Vec<u16>
+    pub web_bind: str
+    pub web_public: str
+    pub web_dist: str
+    pub web_relays: Option<Vec<str>>
+    pub relay_mode: str
+}
+
+/// The explicitly set keys of a JSON config file.
+/// `port` and `data_ports` are stored as `u64` in the file schema and validated on load/set.
+@derive(std.Json)
+pub struct ConfigFile {
+    @std.Json(omit_empty) pub relay: Option<str> = .None,
+    @std.Json(omit_empty) pub pass: Option<str> = .None,
+    @std.Json(omit_empty) pub bind: Option<str> = .None,
+    @std.Json(omit_empty) pub port: Option<u64> = .None,
+    @std.Json(omit_empty) pub data_ports: Option<Vec<u64>> = .None,
+    @std.Json(omit_empty) pub web_bind: Option<str> = .None,
+    @std.Json(omit_empty) pub web_public: Option<str> = .None,
+    @std.Json(omit_empty) pub web_dist: Option<str> = .None,
+    @std.Json(omit_empty) pub web_relays: Option<Vec<str>> = .None,
+    @std.Json(omit_empty) pub relay_mode: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct EffectiveJson {
+    relay: str,
+    pass: str,
+    bind: str,
+    port: u64,
+    data_ports: Vec<u64>,
+    web_bind: str,
+    web_public: str,
+    web_dist: str,
+    web_relays: Vec<str>,
+    relay_mode: str,
+}
+
+priv fn invalid_value(key: str, value: str, reason: str) -> ConfigError {
+    ConfigError.InvalidValue { key: key.clone(), value: value.clone(), reason: reason.clone() }
+}
+
+priv fn default_data_ports() -> Vec<u16> {
+    let ports: Vec<u16> = Vec.with_capacity(4)
+    ports.push(9010)
+    ports.push(9011)
+    ports.push(9012)
+    ports.push(9013)
+    ports
+}
+
+/// The built-in defaults.
+pub fn Config.defaults() -> Config {
+    Config {
+        relay: DEFAULT_RELAY,
+        pass: DEFAULT_PASS,
+        bind: DEFAULT_BIND,
+        port: DEFAULT_PORT,
+        data_ports: default_data_ports(),
+        web_bind: DEFAULT_WEB_BIND,
+        web_public: DEFAULT_WEB_PUBLIC,
+        web_dist: DEFAULT_WEB_DIST,
+        web_relays: .None,
+        relay_mode: DEFAULT_RELAY_MODE,
+    }
+}
+
+/// Empty config file (no explicitly set keys).
+pub fn ConfigFile.empty() -> ConfigFile {
+    ConfigFile {
+        relay: .None,
+        pass: .None,
+        bind: .None,
+        port: .None,
+        data_ports: .None,
+        web_bind: .None,
+        web_public: .None,
+        web_dist: .None,
+        web_relays: .None,
+        relay_mode: .None,
+    }
+}
+
+/// Resolve the config file path: explicit > CROC_BLEED_CONFIG > XDG_CONFIG_HOME > HOME.
+pub fn Config.resolve_path(
+    explicit: Option<str>,
+    env_config: Option<str>,
+    xdg_config_home: Option<str>,
+    home: Option<str>,
+) -> str {
+    if explicit is .Some(p) {
+        if p.len() > 0 {
+            return p.clone()
+        }
+    }
+    if env_config is .Some(p) {
+        if p.len() > 0 {
+            return p.clone()
+        }
+    }
+    if xdg_config_home is .Some(xdg) {
+        if xdg.len() > 0 {
+            return std.path.join(xdg, "croc-bleed/config.json")
+        }
+    }
+    if home is .Some(h) {
+        if h.len() > 0 {
+            return std.path.join(h, ".config/croc-bleed/config.json")
+        }
+    }
+    ".config/croc-bleed/config.json"
+}
+
+/// True for every recognized config key.
+pub fn Config.is_key(key: str) -> bool {
+    key == "relay" || key == "pass" || key == "bind" || key == "port" || key == "data_ports" || key == "web_bind" || key == "web_public" || key == "web_dist" || key == "web_relays" || key == "relay_mode"
+}
+
+/// Canonical decimal port string.
+pub fn format_port(port: u16) -> str {
+    let out = std.text.with_capacity(5)
+    out.push_u64(port.to_u64())
+    out
+}
+
+/// Canonical decimal comma-separated port list.
+pub fn format_data_ports(ports: Vec<u16>) -> str {
+    let out = std.text.with_capacity(ports.len() * 6)
+    for i in 0..ports.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push_u64(ports[i].to_u64())
+    }
+    out
+}
+
+/// Parse a strict comma-separated non-zero port list.
+pub fn parse_data_ports_value(text: str) -> Option<Vec<u16>> {
+    let out: Vec<u16> = Vec.new()
+    for part in text.split(",") {
+        let .Some(port) = parse_port_value(part) else {
+            return .None
+        }
+        out.push(port)
+    }
+    if out.len() == 0 {
+        return .None
+    }
+    .Some(out)
+}
+
+/// Parse a non-zero decimal port.
+pub fn parse_port_value(text: str) -> Option<u16> {
+    let .Some(port) = parse_u16(text) else {
+        return .None
+    }
+    if port == 0 {
+        return .None
+    }
+    .Some(port)
+}
+
+/// Parse and canonicalize a relay `HOST:PORT` with a non-zero port.
+pub fn parse_relay_value(text: str) -> Option<str> {
+    let s = text.trim()
+    if s.len() == 0 {
+        return .None
+    }
+    let .Some((host, port)) = Web.parse_authority(s, 0) else {
+        return .None
+    }
+    if host.len() == 0 || port == 0 {
+        return .None
+    }
+    .Some(Web.format_address(host, port))
+}
+
+/// Parse a comma-separated relay address list into canonical `HOST:PORT` values.
+pub fn parse_relay_list_value(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = Vec.new()
+    for part in text.split(",") {
+        let item = part.trim()
+        if item.len() == 0 {
+            continue
+        }
+        let .Some(addr) = parse_relay_value(item) else {
+            return .None
+        }
+        out.push(addr)
+    }
+    if out.len() == 0 {
+        return .None
+    }
+    .Some(out)
+}
+
+/// Parse and canonicalize a relay bind host.
+pub fn parse_bind_value(text: str) -> Option<str> {
+    let s = text.trim()
+    if s.len() == 0 {
+        return .None
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= 32u8 || b == 44u8 || b >= 127u8 {
+            return .None
+        }
+    }
+    .Some(s.clone())
+}
+
+/// Parse and canonicalize a web bind `HOST:PORT` (port defaults to 9014).
+pub fn parse_web_bind_value(text: str) -> Option<str> {
+    let s = text.trim()
+    if s.len() == 0 {
+        return .None
+    }
+    let .Some((host, port)) = Web.parse_authority(s, 9014) else {
+        return .None
+    }
+    if host.len() == 0 || port == 0 {
+        return .None
+    }
+    .Some(Web.format_address(host, port))
+}
+
+/// Parse and canonicalize a web public `HOST[:PORT]` (no port means port 0 semantics).
+pub fn parse_web_public_value(text: str) -> Option<str> {
+    let s = text.trim()
+    if s.len() == 0 {
+        return .None
+    }
+    let .Some((host, port)) = Web.parse_authority(s, 0) else {
+        return .None
+    }
+    if host.len() == 0 {
+        return .None
+    }
+    if port == 0 {
+        if host.contains(":") {
+            let bracketed = std.text.with_capacity(host.len() + 2)
+            bracketed.push("[")
+            bracketed.push(host)
+            bracketed.push("]")
+            return .Some(bracketed)
+        }
+        return .Some(host)
+    }
+    .Some(Web.format_address(host, port))
+}
+
+/// Parse and canonicalize the web static directory.
+pub fn parse_web_dist_value(text: str) -> Option<str> {
+    let s = text.trim()
+    if s.len() == 0 {
+        return .None
+    }
+    .Some(s.clone())
+}
+
+/// Parse the informational relay mode.
+pub fn parse_relay_mode_value(text: str) -> Option<str> {
+    let s = text.trim()
+    if s == "public" || s == "own" {
+        return .Some(s.clone())
+    }
+    .None
+}
+
+/// Parse the `Hostname: <host>` line from `opentunnel status` output.
+pub fn parse_opentunnel_hostname(text: str) -> Option<str> {
+    for line in text.lines() {
+        let t = line.trim()
+        if t.starts_with("Hostname:") {
+            let rest = t["Hostname:".len()..t.len()]
+            let host = rest.trim()
+            if host.len() > 0 {
+                return .Some(host.clone())
+            }
+        }
+    }
+    .None
+}
+
+priv fn reject_null_field(root: std.json.DocNode, key: str) -> () fails { ConfigError } {
+    let opt = root.get(key)
+    if opt is .Some(node) {
+        if node.is_null() {
+            fail ConfigError.BadJson { detail: "config key `$key` must not be null" }
+        }
+    }
+}
+
+/// Parse config file text into a validated ConfigFile.
+pub fn Config.parse_text(text: str) -> ConfigFile fails { ConfigError } {
+    let doc_res: Result<std.json.Doc, std.json.Bad> = try std.json.Doc.parse(text)
+    let doc = match doc_res {
+        .Ok(d) => d,
+        .Err(bad) => fail ConfigError.BadJson { detail: std.json.Bad.format(bad) },
+    }
+    let root = doc.root()
+    if root.is_object() {
+        reject_null_field(root, "relay")?
+        reject_null_field(root, "pass")?
+        reject_null_field(root, "bind")?
+        reject_null_field(root, "port")?
+        reject_null_field(root, "data_ports")?
+        reject_null_field(root, "web_bind")?
+        reject_null_field(root, "web_public")?
+        reject_null_field(root, "web_dist")?
+        reject_null_field(root, "web_relays")?
+        reject_null_field(root, "relay_mode")?
+    }
+    let decoded: Result<ConfigFile, std.json.Bad> = try std.json.decode<ConfigFile>(text)
+    let file = match decoded {
+        .Ok(f) => f,
+        .Err(bad) => fail ConfigError.BadJson { detail: std.json.Bad.format(bad) },
+    }
+    let relay_opt = file.relay.clone()
+    if relay_opt is .Some(v) {
+        let .Some(canon) = parse_relay_value(v) else {
+            fail invalid_value("relay", v, "expected HOST:PORT with a non-zero port")
+        }
+        file.relay = .Some(canon)
+    }
+    let bind_opt = file.bind.clone()
+    if bind_opt is .Some(v) {
+        let .Some(canon) = parse_bind_value(v) else {
+            fail invalid_value("bind", v, "expected a non-empty host without spaces")
+        }
+        file.bind = .Some(canon)
+    }
+    let port_opt = file.port
+    if port_opt is .Some(p) {
+        if p == 0 || p > 65535 {
+            fail invalid_value("port", "$p", "port must be 1..65535")
+        }
+    }
+    let data_ports_opt = file.data_ports.clone()
+    if data_ports_opt is .Some(ports) {
+        if ports.len() == 0 {
+            fail invalid_value("data_ports", "[]", "must be a non-empty array of ports")
+        }
+        for p in ports {
+            if p == 0 || p > 65535 {
+                fail invalid_value("data_ports", "$p", "ports must be 1..65535")
+            }
+        }
+    }
+    let web_bind_opt = file.web_bind.clone()
+    if web_bind_opt is .Some(v) {
+        let .Some(canon) = parse_web_bind_value(v) else {
+            fail invalid_value("web_bind", v, "expected HOST:PORT with a non-zero port")
+        }
+        file.web_bind = .Some(canon)
+    }
+    let web_public_opt = file.web_public.clone()
+    if web_public_opt is .Some(v) {
+        let .Some(canon) = parse_web_public_value(v) else {
+            fail invalid_value("web_public", v, "expected HOST or HOST:PORT")
+        }
+        file.web_public = .Some(canon)
+    }
+    let web_dist_opt = file.web_dist.clone()
+    if web_dist_opt is .Some(v) {
+        let .Some(canon) = parse_web_dist_value(v) else {
+            fail invalid_value("web_dist", v, "must not be empty")
+        }
+        file.web_dist = .Some(canon)
+    }
+    let web_relays_opt = file.web_relays.clone()
+    if web_relays_opt is .Some(list) {
+        if list.len() == 0 {
+            file.web_relays = .None
+        } else {
+            let out: Vec<str> = Vec.with_capacity(list.len())
+            for item in list {
+                let .Some(addr) = parse_relay_value(item) else {
+                    fail invalid_value("web_relays", item, "each item must be HOST:PORT with a non-zero port")
+                }
+                out.push(addr)
+            }
+            file.web_relays = .Some(out)
+        }
+    }
+    let mode_opt = file.relay_mode.clone()
+    if mode_opt is .Some(v) {
+        let .Some(canon) = parse_relay_mode_value(v) else {
+            fail invalid_value("relay_mode", v, "expected public or own")
+        }
+        file.relay_mode = .Some(canon)
+    }
+    file
+}
+
+/// Load and validate a config file; a missing file is an empty config.
+pub fn Config.load_file(path: str) -> ConfigFile needs { std.sys.Fs } fails { ConfigError } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: _ } => {
+            if kind is .NotFound {
+                return ConfigFile.empty()
+            }
+            fail ConfigError.Io { detail: "cannot read $path" }
+        },
+        std.Malformed { .. } => fail ConfigError.BadJson { detail: "config file is not valid UTF-8: $path" },
+    }
+    Config.parse_text(text)?
+}
+
+/// Serialize the explicitly set keys of a ConfigFile to pretty JSON.
+pub fn Config.render_file(file: ConfigFile) -> str {
+    std.json.encode_pretty(file)
+}
+
+/// Persist a ConfigFile atomically, creating parent directories.
+pub fn Config.save_file(path: str, file: ConfigFile) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let text = Config.render_file(file)
+    let parent: Option<str> = try {
+        Option.Some(std.path.parent(path)?)
+    } catch {
+        NotFound { .. } => .None,
+    }
+    if parent is .Some(dir) {
+        if dir.len() > 0 && dir != "/" && dir != "." && dir != ".." {
+            std.sys.Fs.make_dir_all(dir) catch {
+                std.sys.IoError { .. } => fail ConfigError.Io { detail: "cannot create config directory for $path" },
+            }
+        }
+    }
+    let bytes = std.bytes.Bytes.with_capacity(text.len() + 1)
+    bytes.push_str(text)
+    bytes.push_str("\n")
+    std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
+        std.sys.IoError { .. } => fail ConfigError.Io { detail: "cannot write $path" },
+    }
+}
+
+/// Remove a config file; a missing file is not an error.
+pub fn Config.remove_file(path: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    std.sys.Fs.remove(path) catch {
+        std.sys.IoError { kind, path: _ } => {
+            if kind is .NotFound {
+                return
+            }
+            fail ConfigError.Io { detail: "cannot remove $path" }
+        },
+    }
+}
+
+/// Merge a ConfigFile over built-in defaults.
+pub fn Config.from_file(file: ConfigFile) -> Config {
+    let c = Config.defaults()
+    if file.relay is .Some(v) {
+        c.relay = v.clone()
+    }
+    if file.pass is .Some(v) {
+        c.pass = v.clone()
+    }
+    if file.bind is .Some(v) {
+        c.bind = v.clone()
+    }
+    if file.port is .Some(p) {
+        c.port = p.to_u16()
+    }
+    if file.data_ports is .Some(ports) {
+        let out: Vec<u16> = Vec.with_capacity(ports.len())
+        for p in ports {
+            out.push(p.to_u16())
+        }
+        c.data_ports = out
+    }
+    if file.web_bind is .Some(v) {
+        c.web_bind = v.clone()
+    }
+    if file.web_public is .Some(v) {
+        c.web_public = v.clone()
+    }
+    if file.web_dist is .Some(v) {
+        c.web_dist = v.clone()
+    }
+    if file.web_relays is .Some(list) {
+        if list.len() > 0 {
+            c.web_relays = .Some(list.clone())
+        }
+    }
+    if file.relay_mode is .Some(v) {
+        c.relay_mode = v.clone()
+    }
+    c
+}
+
+/// Apply env overrides (CROC_BLEED_RELAY, CROC_BLEED_PASS) over a config.
+pub fn Config.apply_env(mut c: Config, env_relay: Option<str>, env_pass: Option<str>) fails { ConfigError } {
+    if env_relay is .Some(v) {
+        if v.len() > 0 {
+            let .Some(canon) = parse_relay_value(v) else {
+                fail invalid_value("relay", v, "CROC_BLEED_RELAY must be HOST:PORT with a non-zero port")
+            }
+            c.relay = canon
+        }
+    }
+    if env_pass is .Some(v) {
+        if v.len() > 0 {
+            c.pass = v.clone()
+        }
+    }
+}
+
+/// Effective web relay list (explicit `web_relays` or derived from `relay`).
+pub fn Config.effective_web_relays(c: Config) -> Vec<str> {
+    if c.web_relays is .Some(list) {
+        if list.len() > 0 {
+            return list.clone()
+        }
+    }
+    let one: Vec<str> = Vec.with_capacity(1)
+    one.push(c.relay.clone())
+    one
+}
+
+/// Canonical string form of one effective config key, or None for an unknown key.
+pub fn Config.value(c: Config, key: str) -> Option<str> {
+    if key == "relay" {
+        return .Some(c.relay.clone())
+    }
+    if key == "pass" {
+        return .Some(c.pass.clone())
+    }
+    if key == "bind" {
+        return .Some(c.bind.clone())
+    }
+    if key == "port" {
+        return .Some(format_port(c.port))
+    }
+    if key == "data_ports" {
+        return .Some(format_data_ports(c.data_ports))
+    }
+    if key == "web_bind" {
+        return .Some(c.web_bind.clone())
+    }
+    if key == "web_public" {
+        return .Some(c.web_public.clone())
+    }
+    if key == "web_dist" {
+        return .Some(c.web_dist.clone())
+    }
+    if key == "web_relays" {
+        let list = c.effective_web_relays()
+        let out = std.text.with_capacity(list.len() * 24)
+        for i in 0..list.len() {
+            if i > 0 {
+                out.push(",")
+            }
+            out.push(list[i])
+        }
+        return .Some(out)
+    }
+    if key == "relay_mode" {
+        return .Some(c.relay_mode.clone())
+    }
+    .None
+}
+
+/// Effective config as pretty JSON, with every key present.
+pub fn Config.show_json(c: Config) -> str {
+    let data_ports: Vec<u64> = Vec.with_capacity(c.data_ports.len())
+    for p in c.data_ports {
+        data_ports.push(p.to_u64())
+    }
+    let view = EffectiveJson {
+        relay: c.relay.clone(),
+        pass: c.pass.clone(),
+        bind: c.bind.clone(),
+        port: c.port.to_u64(),
+        data_ports: data_ports,
+        web_bind: c.web_bind.clone(),
+        web_public: c.web_public.clone(),
+        web_dist: c.web_dist.clone(),
+        web_relays: c.effective_web_relays(),
+        relay_mode: c.relay_mode.clone(),
+    }
+    std.json.encode_pretty(view)
+}
+
+/// Set one key in a ConfigFile after validating and canonicalizing its value.
+pub fn ConfigFile.set(mut f: ConfigFile, key: str, value: str) fails { ConfigError } {
+    if key == "relay" {
+        let .Some(v) = parse_relay_value(value) else {
+            fail invalid_value(key, value, "expected HOST:PORT with a non-zero port")
+        }
+        f.relay = .Some(v)
+    } else if key == "pass" {
+        f.pass = .Some(value.clone())
+    } else if key == "bind" {
+        let .Some(v) = parse_bind_value(value) else {
+            fail invalid_value(key, value, "expected a non-empty host without spaces")
+        }
+        f.bind = .Some(v)
+    } else if key == "port" {
+        let .Some(v) = parse_port_value(value) else {
+            fail invalid_value(key, value, "port must be 1..65535")
+        }
+        f.port = .Some(v.to_u64())
+    } else if key == "data_ports" {
+        let .Some(v) = parse_data_ports_value(value) else {
+            fail invalid_value(key, value, "expected comma-separated ports in 1..65535")
+        }
+        let out: Vec<u64> = Vec.with_capacity(v.len())
+        for p in v {
+            out.push(p.to_u64())
+        }
+        f.data_ports = .Some(out)
+    } else if key == "web_bind" {
+        let .Some(v) = parse_web_bind_value(value) else {
+            fail invalid_value(key, value, "expected HOST:PORT with a non-zero port")
+        }
+        f.web_bind = .Some(v)
+    } else if key == "web_public" {
+        let .Some(v) = parse_web_public_value(value) else {
+            fail invalid_value(key, value, "expected HOST or HOST:PORT")
+        }
+        f.web_public = .Some(v)
+    } else if key == "web_dist" {
+        let .Some(v) = parse_web_dist_value(value) else {
+            fail invalid_value(key, value, "must not be empty")
+        }
+        f.web_dist = .Some(v)
+    } else if key == "web_relays" {
+        let .Some(v) = parse_relay_list_value(value) else {
+            fail invalid_value(key, value, "expected comma-separated HOST:PORT relay addresses")
+        }
+        f.web_relays = .Some(v)
+    } else if key == "relay_mode" {
+        let .Some(v) = parse_relay_mode_value(value) else {
+            fail invalid_value(key, value, "expected public or own")
+        }
+        f.relay_mode = .Some(v)
+    } else {
+        fail ConfigError.UnknownKey { key: key.clone() }
+    }
+}
+
+/// Remove one key from a ConfigFile (no-op if already absent).
+pub fn ConfigFile.unset(mut f: ConfigFile, key: str) fails { ConfigError } {
+    if key == "relay" {
+        f.relay = .None
+    } else if key == "pass" {
+        f.pass = .None
+    } else if key == "bind" {
+        f.bind = .None
+    } else if key == "port" {
+        f.port = .None
+    } else if key == "data_ports" {
+        f.data_ports = .None
+    } else if key == "web_bind" {
+        f.web_bind = .None
+    } else if key == "web_public" {
+        f.web_public = .None
+    } else if key == "web_dist" {
+        f.web_dist = .None
+    } else if key == "web_relays" {
+        f.web_relays = .None
+    } else if key == "relay_mode" {
+        f.relay_mode = .None
+    } else {
+        fail ConfigError.UnknownKey { key: key.clone() }
+    }
+}
+
+/// Web bridge allowlist default: control port followed by data ports, duplicates removed.
+pub fn build_web_ports(control_port: u16, data_ports: Vec<u16>) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(data_ports.len() + 1)
+    if control_port != 0 {
+        out.push(control_port)
+    }
+    for p in data_ports {
+        if p == 0 {
+            continue
+        }
+        let seen = false
+        for existing in out {
+            if existing == p {
+                seen = true
+            }
+        }
+        if !seen {
+            out.push(p)
+        }
+    }
+    out
+}
+
+/// Effective web bridge allowlist from a Config.
+pub fn Config.web_ports(c: Config) -> Vec<u16> {
+    build_web_ports(c.port, c.data_ports)
+}

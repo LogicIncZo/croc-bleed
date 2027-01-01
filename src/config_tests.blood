@@ -1,0 +1,286 @@
+namespace croc_bleed
+
+priv fn parse_is_err(text: str) -> bool {
+    let r: Result<ConfigFile, ConfigError> = try Config.parse_text(text)
+    r.is_err()
+}
+
+priv fn error_key(text: str) -> str {
+    let r: Result<ConfigFile, ConfigError> = try Config.parse_text(text)
+    match r {
+        .Ok(_) => "",
+        .Err(err) => match err {
+            .InvalidValue { key, .. } => key,
+            .BadJson { .. } => "bad_json",
+            .UnknownKey { .. } => "unknown_key",
+            .Io { .. } => "io",
+            .Usage { .. } => "usage",
+            .Tunnel { .. } => "tunnel",
+        },
+    }
+}
+
+test "config defaults match built-in contract" {
+    let c = Config.defaults()
+    assert c.relay == DEFAULT_RELAY
+    assert c.relay == "1.getcroc.com:9009"
+    assert c.pass == DEFAULT_PASS
+    assert c.pass == "pass123"
+    assert c.bind == "127.0.0.1"
+    assert c.port == 9009
+    assert format_data_ports(c.data_ports) == "9010,9011,9012,9013"
+    assert c.web_bind == "127.0.0.1:9014"
+    assert c.web_public == "localhost:5173"
+    assert c.web_dist == "webdist"
+    assert c.web_relays is .None
+    assert c.relay_mode == "public"
+}
+
+test "config path precedence explicit env xdg home" {
+    let all = Config.resolve_path(.Some("/x/cfg.json"), .Some("/env/cfg.json"), .Some("/xdg"), .Some("/home/u"))
+    assert all == "/x/cfg.json"
+    let env_wins = Config.resolve_path(.None, .Some("/env/cfg.json"), .Some("/xdg"), .Some("/home/u"))
+    assert env_wins == "/env/cfg.json"
+    let xdg_wins = Config.resolve_path(.None, .None, .Some("/xdg"), .Some("/home/u"))
+    assert xdg_wins == "/xdg/croc-bleed/config.json"
+    let home_fallback = Config.resolve_path(.None, .None, .None, .Some("/home/u"))
+    assert home_fallback == "/home/u/.config/croc-bleed/config.json"
+    let empty_xdg = Config.resolve_path(.None, .Some(""), .Some(""), .Some("/home/u"))
+    assert empty_xdg == "/home/u/.config/croc-bleed/config.json"
+    let no_env = Config.resolve_path(.None, .None, .None, .None)
+    assert no_env == ".config/croc-bleed/config.json"
+    let empty_explicit = Config.resolve_path(.Some(""), .Some("/env/cfg.json"), .None, .None)
+    assert empty_explicit == "/env/cfg.json"
+}
+
+test "config parse valid file and merge over defaults" {
+    let text = "{\"relay\":\"localhost:20609\",\"pass\":\"s3cret\",\"bind\":\"0.0.0.0\",\"port\":20609,\"data_ports\":[20610,20611,20612,20613],\"web_bind\":\"127.0.0.1\",\"web_public\":\"example.com\",\"web_dist\":\"dist\",\"web_relays\":[\"localhost:20609\",\"relay.example:9009\"],\"relay_mode\":\"own\"}"
+    let file = Config.parse_text(text)?
+    let c = Config.from_file(file)
+    assert c.relay == "localhost:20609"
+    assert c.pass == "s3cret"
+    assert c.bind == "0.0.0.0"
+    assert c.port == 20609
+    assert format_data_ports(c.data_ports) == "20610,20611,20612,20613"
+    assert c.web_bind == "127.0.0.1:9014"
+    assert c.web_public == "example.com"
+    assert c.web_dist == "dist"
+    assert c.relay_mode == "own"
+    let relays = c.effective_web_relays()
+    assert relays.len() == 2
+    assert relays[0] == "localhost:20609"
+    assert relays[1] == "relay.example:9009"
+}
+
+test "config parse partial file keeps defaults and derives web relays" {
+    let file = Config.parse_text("{\"port\":20609}")?
+    let c = Config.from_file(file)
+    assert c.relay == DEFAULT_RELAY
+    assert c.pass == DEFAULT_PASS
+    assert c.port == 20609
+    assert format_data_ports(c.data_ports) == "9010,9011,9012,9013"
+    let derived = c.effective_web_relays()
+    assert derived.len() == 1
+    assert derived[0] == DEFAULT_RELAY
+    let v = Config.value(c, "web_relays")
+    match v {
+        .Some(list) => assert list == DEFAULT_RELAY,
+        .None => assert false,
+    }
+    // value for known keys, None for unknown
+    assert Config.value(c, "port") == .Some("20609")
+    assert Config.value(c, "data_ports") == .Some("9010,9011,9012,9013")
+    assert Config.value(c, "nope") is .None
+    assert Config.is_key("relay") && Config.is_key("web_relays") && Config.is_key("relay_mode")
+    assert !Config.is_key("relay_mode2")
+}
+
+test "config parse rejects malformed json and bad types" {
+    assert parse_is_err("{")
+    assert parse_is_err("[]")
+    assert parse_is_err("{\"relay\":")
+    assert error_key("{\"port\":\"abc\"}") == "bad_json"
+    assert error_key("{\"relay\":null}") == "bad_json"
+    assert error_key("{\"data_ports\":\"9009\"}") == "bad_json"
+    assert error_key("{\"web_relays\":[123]}") == "bad_json"
+    assert parse_is_err("{\"relay\":\"hostonly\"}")
+    assert parse_is_err("{\"relay\":\"localhost:0\"}")
+    assert error_key("{\"relay\":\"localhost:0\"}") == "relay"
+    assert error_key("{\"port\":0}") == "port"
+    assert error_key("{\"port\":70000}") == "port"
+    assert error_key("{\"data_ports\":[]}") == "data_ports"
+    assert error_key("{\"data_ports\":[20610,0]}") == "data_ports"
+    assert error_key("{\"data_ports\":[20610,70000]}") == "data_ports"
+    assert error_key("{\"web_bind\":\"nope:\"}") == "web_bind"
+    assert error_key("{\"web_bind\":\"127.0.0.1:0\"}") == "web_bind"
+    assert error_key("{\"web_public\":\"  \"}") == "web_public"
+    assert error_key("{\"web_dist\":\"   \"}") == "web_dist"
+    assert error_key("{\"web_relays\":[\"bad\"]}") == "web_relays"
+    assert error_key("{\"relay_mode\":\"weird\"}") == "relay_mode"
+    assert error_key("{\"bind\":\"a b\"}") == "bind"
+}
+
+test "config set get unset canonical roundtrip" {
+    let f = ConfigFile.empty()
+    f.set("relay", " localhost:20609 ") catch { _ => assert false }
+    f.set("pass", "s3cret") catch { _ => assert false }
+    f.set("bind", " 0.0.0.0 ") catch { _ => assert false }
+    f.set("port", "20609") catch { _ => assert false }
+    f.set("data_ports", "20610, 20611,20612,20613") catch { _ => assert false }
+    f.set("web_bind", "127.0.0.1") catch { _ => assert false }
+    f.set("web_public", "example.com") catch { _ => assert false }
+    f.set("web_dist", "web/dist") catch { _ => assert false }
+    f.set("web_relays", "localhost:20609, relay.example:9009") catch { _ => assert false }
+    f.set("relay_mode", "own") catch { _ => assert false }
+    let c = Config.from_file(f)
+    assert c.relay == "localhost:20609"
+    assert c.pass == "s3cret"
+    assert c.bind == "0.0.0.0"
+    assert c.port == 20609
+    assert format_data_ports(c.data_ports) == "20610,20611,20612,20613"
+    assert c.web_bind == "127.0.0.1:9014"
+    assert c.web_public == "example.com"
+    assert c.web_dist == "web/dist"
+    assert c.relay_mode == "own"
+    assert Config.value(c, "relay") == .Some("localhost:20609")
+    assert Config.value(c, "pass") == .Some("s3cret")
+    assert Config.value(c, "bind") == .Some("0.0.0.0")
+    assert Config.value(c, "port") == .Some("20609")
+    assert Config.value(c, "data_ports") == .Some("20610,20611,20612,20613")
+    assert Config.value(c, "web_bind") == .Some("127.0.0.1:9014")
+    assert Config.value(c, "web_public") == .Some("example.com")
+    assert Config.value(c, "web_dist") == .Some("web/dist")
+    assert Config.value(c, "web_relays") == .Some("localhost:20609,relay.example:9009")
+    assert Config.value(c, "relay_mode") == .Some("own")
+    f.unset("relay") catch { _ => assert false }
+    f.unset("port") catch { _ => assert false }
+    f.unset("data_ports") catch { _ => assert false }
+    f.unset("web_relays") catch { _ => assert false }
+    f.unset("relay_mode") catch { _ => assert false }
+    let g = Config.from_file(f)
+    assert g.relay == DEFAULT_RELAY
+    assert g.port == 9009
+    assert format_data_ports(g.data_ports) == "9010,9011,9012,9013"
+    assert g.web_relays is .None
+    assert g.relay_mode == "public"
+    // canonical output of web_public with explicit port
+    f.set("web_public", "example.com:8443") catch { _ => assert false }
+    let h = Config.from_file(f)
+    assert h.web_public == "example.com:8443"
+}
+
+test "config set rejects unknown key and bad values without changing file" {
+    let f = ConfigFile.empty()
+    f.set("relay", "localhost:9009") catch { _ => assert false }
+    let unknown: Result<(), ConfigError> = try f.set("nope", "x")
+    assert unknown.is_err()
+    match unknown {
+        .Err(.UnknownKey { key }) => assert key == "nope",
+        _ => assert false,
+    }
+    let bad_relay: Result<(), ConfigError> = try f.set("relay", "justahost")
+    assert bad_relay.is_err()
+    // the original relay survives a failed set
+    assert (Config.from_file(f)).relay == "localhost:9009"
+    assert (try f.set("port", "0")).is_err()
+    assert (try f.set("port", "70000")).is_err()
+    assert (try f.set("data_ports", "")).is_err()
+    assert (try f.set("data_ports", "9010,abc")).is_err()
+    assert (try f.set("data_ports", "9010,,9011")).is_err()
+    assert (try f.set("web_relays", "")).is_err()
+    assert (try f.set("web_relays", "a:9009,bad")).is_err()
+    assert (try f.set("web_bind", "nope:")).is_err()
+    assert (try f.set("web_public", "")).is_err()
+    assert (try f.set("relay_mode", "other")).is_err()
+    assert (try f.set("bind", "a b")).is_err()
+    let bad_unset: Result<(), ConfigError> = try f.unset("unknown")
+    assert bad_unset.is_err()
+}
+
+test "config env overrides and validation" {
+    let f = ConfigFile.empty()
+    let c = Config.from_file(f)
+    c.apply_env(.Some("127.0.0.1:20609"), .Some("envpass")) catch { _ => assert false }
+    assert c.relay == "127.0.0.1:20609"
+    assert c.pass == "envpass"
+    let c2 = Config.defaults()
+    c2.apply_env(.Some(""), .Some("")) catch { _ => assert false }
+    assert c2.relay == DEFAULT_RELAY
+    assert c2.pass == DEFAULT_PASS
+    let c3 = Config.defaults()
+    let bad_env: Result<(), ConfigError> = try c3.apply_env(.Some("bogus"), .None)
+    assert bad_env.is_err()
+    match bad_env {
+        .Err(.InvalidValue { key, .. }) => assert key == "relay",
+        _ => assert false,
+    }
+    assert c3.relay == DEFAULT_RELAY
+}
+
+test "config parse opentunnel status hostname" {
+    let text = "Profile: test\nHostname: demo-1234.opentunnel.xyz\nStatus: active\n"
+    let host = parse_opentunnel_hostname(text)
+    match host {
+        .Some(v) => assert v == "demo-1234.opentunnel.xyz",
+        .None => assert false,
+    }
+    let spaced = parse_opentunnel_hostname("  Hostname:   demo-2.opentunnel.xyz  \n")
+    assert spaced == .Some("demo-2.opentunnel.xyz")
+    assert parse_opentunnel_hostname("no hostname here") is .None
+    assert parse_opentunnel_hostname("Hostname:\n") is .None
+    assert parse_opentunnel_hostname("") is .None
+}
+
+test "config web ports derivation dedups control port" {
+    let default_ports = build_web_ports(9009, [9010, 9011, 9012, 9013])
+    assert format_data_ports(default_ports) == "9009,9010,9011,9012,9013"
+    let dup = build_web_ports(20609, [20610, 20609, 20611, 20610])
+    assert format_data_ports(dup) == "20609,20610,20611"
+    let only_control = build_web_ports(20609, [])
+    assert format_data_ports(only_control) == "20609"
+    let c = Config.defaults()
+    assert format_data_ports(c.web_ports()) == "9009,9010,9011,9012,9013"
+}
+
+test "config show json is valid and complete" {
+    let f = ConfigFile.empty()
+    f.set("relay", "127.0.0.1:20609") catch { _ => assert false }
+    f.set("data_ports", "20610,20611,20612,20613") catch { _ => assert false }
+    let c = Config.from_file(f)
+    let text = Config.show_json(c)
+    assert text.contains("\"relay\"")
+    assert text.contains("\"web_relays\"")
+    let decoded: Result<ConfigFile, std.json.Bad> = try std.json.decode<ConfigFile>(text)
+    assert decoded.is_ok()
+    let .Some(d) = decoded.ok() else { assert false }
+    match d.relay {
+        .Some(v) => assert v == "127.0.0.1:20609",
+        .None => assert false,
+    }
+    let .Some(_) = d.port else { assert false }
+    let .Some(_) = d.data_ports else { assert false }
+    let .Some(_) = d.web_relays else { assert false }
+}
+
+test "config file save load reset in temp dir" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("croc-bleed-cfg")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("nested/croc-bleed/config.json")?
+        let missing = Config.load_file(path)?
+        assert missing.relay is .None
+        let f = ConfigFile.empty()
+        f.set("relay", "127.0.0.1:20609") catch { _ => assert false }
+        f.set("data_ports", "20610,20611,20612,20613") catch { _ => assert false }
+        Config.save_file(path, f) catch { _ => assert false }
+        let loaded = Config.load_file(path)?
+        let c = Config.from_file(loaded)
+        assert c.relay == "127.0.0.1:20609"
+        assert format_data_ports(c.data_ports) == "20610,20611,20612,20613"
+        Config.remove_file(path) catch { _ => assert false }
+        let gone = Config.load_file(path)?
+        assert gone.relay is .None
+        // removing an absent file is not an error
+        Config.remove_file(path) catch { _ => assert false }
+    }
+}

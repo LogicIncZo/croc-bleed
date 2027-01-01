@@ -1,17 +1,24 @@
 namespace croc_bleed
 
-const DEFAULT_RELAY: str = "1.getcroc.com:9009"
-const DEFAULT_PASS: str = "pass123"
-
-const USAGE: str = "croc-bleed 0.0.5
+const USAGE: str = "croc-bleed 0.0.6
 
 Usage:
   croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]
+                   [--config PATH]
   croc-bleed web [--bind HOST:PORT] [--public HOST[:PORT]] [--relays HOST[:PORT],...]
                  [--ports LIST] [--pass PASS] [--dist DIR]
-                 [--relay-host HOST] [--relay-port PORT]
-  croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] <file>...
-  croc-bleed receive [--relay HOST:PORT] [--pass PASS] <code>
+                 [--relay-host HOST] [--relay-port PORT] [--config PATH]
+  croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] [--config PATH] <file>...
+  croc-bleed receive [--relay HOST:PORT] [--pass PASS] [--config PATH] <code>
+  croc-bleed config path|show|get KEY|set KEY VALUE|unset KEY|reset [--config PATH]
+  croc-bleed setup [--relay public|own] [--pass PASS] [--bind HOST] [--port PORT]
+                   [--data-ports LIST] [--web-bind HOST:PORT] [--web-public HOST[:PORT]]
+                   [--web-dist DIR] [--tunnel none|opentunnel] [--profile NAME]
+                   [--config PATH] [--json]
+
+Config file: --config PATH > CROC_BLEED_CONFIG > $$XDG_CONFIG_HOME/croc-bleed/config.json
+             > $$HOME/.config/croc-bleed/config.json (missing file means defaults).
+Env overrides: CROC_BLEED_RELAY overrides relay, CROC_BLEED_PASS overrides pass.
 
 Defaults: relay 1.getcroc.com:9009, pass pass123, bind 127.0.0.1, port 9009,
 data ports 9010,9011,9012,9013. Web: bind 127.0.0.1:9014, public localhost:5173,
@@ -32,39 +39,138 @@ priv fn flag_eq(arg: str, prefix: str) -> Option<str> {
     }
 }
 
-pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock } {
-    let args = std.os.args()
-    let res: Result<(), TransferError> = provide { std.tasks.PoolTasks } {
-        try dispatch(args)
+@derive(std.Json)
+priv struct SetupOutput {
+    config_path: str,
+    relay: str,
+    pass: str,
+    bind: str,
+    port: u64,
+    data_ports: Vec<u64>,
+    web_bind: str,
+    web_public: str,
+    web_dist: str,
+    web_relays: Vec<str>,
+    relay_mode: str,
+    @std.Json(omit_empty) tunnel_host: Option<str>,
+}
+
+priv fn to_u64_ports(ports: Vec<u16>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(ports.len())
+    for p in ports {
+        out.push(p.to_u64())
     }
-    match res {
-        .Ok(_) => 0,
-        .Err(err) => match err {
-            TransferError.Usage => {
-                std.sys.Stdio.eprintln(USAGE)
-                2
-            },
-            _ => {
-                std.sys.Stdio.eprintln("croc-bleed: $err")
-                1
-            },
-        },
+    out
+}
+
+priv fn print_line(text: str) -> () needs { std.sys.Stdio } fails { ConfigError } {
+    let line = std.text.with_capacity(text.len() + 1)
+    line.push(text)
+    line.push("\n")
+    std.sys.Stdio.write_out(line) catch {
+        std.sys.IoError { .. } => fail ConfigError.Io { detail: "cannot write to stdout" },
     }
 }
 
-priv fn dispatch(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { TransferError } {
+priv fn config_path_for(explicit: Option<str>) -> str needs { std.sys.Env } {
+    Config.resolve_path(explicit, std.sys.Env.var_non_empty("CROC_BLEED_CONFIG"), std.sys.Env.var_non_empty("XDG_CONFIG_HOME"), std.sys.Env.var_non_empty("HOME"))
+}
+
+priv fn load_effective_path(path: str) -> Config needs { std.sys.Env, std.sys.Fs } fails { ConfigError } {
+    let file = Config.load_file(path)?
+    let cfg = Config.from_file(file)
+    cfg.apply_env(std.sys.Env.var_non_empty("CROC_BLEED_RELAY"), std.sys.Env.var_non_empty("CROC_BLEED_PASS"))?
+    cfg
+}
+
+priv fn extract_config_path(args: Vec<str>) -> Option<str> {
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--config" {
+            if i + 1 < args.len() {
+                return .Some(args[i + 1].clone())
+            }
+            return .None
+        }
+        if a.starts_with("--config=") {
+            let prefix = "--config="
+            return .Some(a[prefix.len..a.len].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Process } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let cmd = args[0]
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        let res: Result<(), TransferError> = try say(USAGE)
+        return match res {
+            .Ok(_) => 0,
+            .Err(_) => 1,
+        }
+    }
+    if cmd == "config" || cmd == "setup" {
+        let res: Result<(), ConfigError> = try run_cli_config(args)
+        return match res {
+            .Ok(_) => 0,
+            .Err(err) => {
+                let msg = ConfigError.message(err)
+                std.sys.Stdio.eprintln("croc-bleed: $msg")
+                1
+            },
+        }
+    }
+    if cmd == "relay" || cmd == "web" || cmd == "send" || cmd == "receive" || cmd == "recv" {
+        let explicit = extract_config_path(args)
+        let path = config_path_for(explicit)
+        let cfg_res: Result<Config, ConfigError> = try load_effective_path(path)
+        let cfg = match cfg_res {
+            .Ok(c) => c,
+            .Err(err) => {
+                let msg = ConfigError.message(err)
+                std.sys.Stdio.eprintln("croc-bleed: $msg")
+                return 1
+            },
+        }
+        let res: Result<(), TransferError> = provide { std.tasks.PoolTasks } {
+            try dispatch(args, cfg)
+        }
+        return match res {
+            .Ok(_) => 0,
+            .Err(TransferError.Usage) => {
+                std.sys.Stdio.eprintln(USAGE)
+                2
+            },
+            .Err(err) => {
+                std.sys.Stdio.eprintln("croc-bleed: $err")
+                1
+            },
+        }
+    }
+    std.sys.Stdio.eprintln(USAGE)
+    2
+}
+
+priv fn dispatch(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { TransferError } {
     if args.len() == 0 {
         fail TransferError.Usage
     }
     let cmd = args[0]
     if cmd == "relay" {
-        run_relay(args)?
+        run_relay(args, cfg)?
     } else if cmd == "web" {
-        run_web(args)?
+        run_web(args, cfg)?
     } else if cmd == "send" {
-        run_send(args)?
+        run_send(args, cfg)?
     } else if cmd == "receive" || cmd == "recv" {
-        run_receive(args)?
+        run_receive(args, cfg)?
     } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
         say(USAGE)?
     } else {
@@ -72,19 +178,22 @@ priv fn dispatch(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.s
     }
 }
 
-priv fn run_relay(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
-    let bind = "127.0.0.1"
-    let control_port: u16 = 9009
-    let relay_pass = DEFAULT_PASS
-    let data_ports: Vec<u16> = Vec.with_capacity(4)
-    data_ports.push(9010)
-    data_ports.push(9011)
-    data_ports.push(9012)
-    data_ports.push(9013)
+priv fn run_relay(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
+    let bind = cfg.bind.clone()
+    let control_port: u16 = cfg.port
+    let relay_pass = cfg.pass.clone()
+    let data_ports: Vec<u16> = cfg.data_ports.clone()
     let i: u64 = 1
     while i < args.len() {
         let a = args[i]
-        if a == "--bind" {
+        if a == "--config" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            i += 2
+        } else if a.starts_with("--config=") {
+            i += 1
+        } else if a == "--bind" {
             if i + 1 >= args.len() {
                 fail TransferError.Usage
             }
@@ -142,28 +251,39 @@ priv fn run_relay(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.
     }
 }
 
-priv fn run_web(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { TransferError } {
-    let bind_host = "127.0.0.1"
-    let bind_port: u16 = 9014
+priv fn run_web(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { TransferError } {
+    let .Some((bind_host_default, bind_port_default)) = Web.parse_authority(cfg.web_bind, 9014) else {
+        fail TransferError.Usage
+    }
+    let bind_host = bind_host_default
+    let bind_port: u16 = bind_port_default
     let bind_explicit = false
-    let public_host = "localhost"
-    let public_port: u16 = 5173
+    let .Some((public_host_default, public_port_default)) = Web.parse_authority(cfg.web_public, 0) else {
+        fail TransferError.Usage
+    }
+    let public_host = public_host_default
+    let public_port: u16 = public_port_default
     let public_explicit = false
     let relays_raw: Option<str> = .None
-    let relay_host = "127.0.0.1"
-    let relay_port: u16 = 9009
-    let relay_pass = DEFAULT_PASS
-    let dist = "webdist"
-    let ports: Vec<u16> = Vec.with_capacity(5)
-    ports.push(9009)
-    ports.push(9010)
-    ports.push(9011)
-    ports.push(9012)
-    ports.push(9013)
+    let .Some((relay_host_default, relay_port_default)) = Web.parse_authority(cfg.relay, 0) else {
+        fail TransferError.Usage
+    }
+    let relay_host = relay_host_default
+    let relay_port: u16 = relay_port_default
+    let relay_pass = cfg.pass.clone()
+    let dist = cfg.web_dist.clone()
+    let ports: Vec<u16> = cfg.web_ports()
     let i: u64 = 1
     while i < args.len() {
         let a = args[i]
-        if a == "--bind" || a.starts_with("--bind=") {
+        if a == "--config" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            i += 2
+        } else if a.starts_with("--config=") {
+            i += 1
+        } else if a == "--bind" || a.starts_with("--bind=") {
             let val: str = ""
             if a == "--bind" {
                 if i + 1 >= args.len() {
@@ -326,6 +446,14 @@ priv fn run_web(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sy
             fail TransferError.Usage
         }
         list
+    } else if cfg.web_relays is .Some(list) {
+        if list.len() > 0 {
+            list.clone()
+        } else {
+            let one: Vec<str> = Vec.new()
+            one.push(Web.format_address(relay_host, relay_port))
+            one
+        }
     } else {
         let one: Vec<str> = Vec.new()
         one.push(Web.format_address(relay_host, relay_port))
@@ -355,15 +483,22 @@ priv fn run_web(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sy
     }
 }
 
-priv fn run_send(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
-    let relay = DEFAULT_RELAY
-    let relay_pass = DEFAULT_PASS
+priv fn run_send(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
+    let relay = cfg.relay.clone()
+    let relay_pass = cfg.pass.clone()
     let code_opt: Option<str> = .None
     let files: Vec<str> = Vec.new()
     let i: u64 = 1
     while i < args.len() {
         let a = args[i]
-        if a == "--relay" {
+        if a == "--config" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            i += 2
+        } else if a.starts_with("--config=") {
+            i += 1
+        } else if a == "--relay" {
             if i + 1 >= args.len() {
                 fail TransferError.Usage
             }
@@ -416,14 +551,21 @@ priv fn run_send(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.s
     send_files(relay, relay_pass, code, files)?
 }
 
-priv fn run_receive(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.tasks.Tasks } fails { TransferError } {
-    let relay = DEFAULT_RELAY
-    let relay_pass = DEFAULT_PASS
+priv fn run_receive(args: Vec<str>, cfg: Config) -> () needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Poll, std.tasks.Tasks } fails { TransferError } {
+    let relay = cfg.relay.clone()
+    let relay_pass = cfg.pass.clone()
     let code_opt: Option<str> = .None
     let i: u64 = 1
     while i < args.len() {
         let a = args[i]
-        if a == "--relay" {
+        if a == "--config" {
+            if i + 1 >= args.len() {
+                fail TransferError.Usage
+            }
+            i += 2
+        } else if a.starts_with("--config=") {
+            i += 1
+        } else if a == "--relay" {
             if i + 1 >= args.len() {
                 fail TransferError.Usage
             }
@@ -465,4 +607,379 @@ priv fn run_receive(args: Vec<str>) -> () needs { std.os.Libc, std.sys.Stdio, st
     let _ = Code.relay_index(code, 1)
     std.sys.Stdio.eprintln("waiting for sender...")
     receive_files(relay, relay_pass, code)?
+}
+
+priv fn run_cli_config(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { ConfigError } {
+    if args[0] == "config" {
+        run_config_cmd(args)?
+    } else {
+        run_setup_cmd(args)?
+    }
+}
+
+priv fn parse_config_sub_args(args: Vec<str>, start: u64) -> (Option<str>, Vec<str>) fails { ConfigError } {
+    let explicit: Option<str> = .None
+    let rest: Vec<str> = Vec.new()
+    let i: u64 = start
+    while i < args.len() {
+        let a = args[i]
+        if a == "--config" {
+            if i + 1 >= args.len() {
+                fail ConfigError.Usage { detail: "--config requires a path" }
+            }
+            explicit = .Some(args[i + 1].clone())
+            i += 2
+        } else if a.starts_with("--config=") {
+            let prefix = "--config="
+            explicit = .Some(a[prefix.len..a.len].clone())
+            i += 1
+        } else {
+            rest.push(a.clone())
+            i += 1
+        }
+    }
+    (explicit, rest)
+}
+
+priv fn run_config_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { ConfigError } {
+    if args.len() < 2 {
+        fail ConfigError.Usage { detail: "config requires a subcommand: path, show, get, set, unset, reset" }
+    }
+    let sub = args[1]
+    let (explicit, rest) = parse_config_sub_args(args, 2)?
+    let path = config_path_for(explicit)
+    if sub == "path" {
+        if rest.len() != 0 {
+            fail ConfigError.Usage { detail: "config path takes no arguments" }
+        }
+        print_line(path)?
+    } else if sub == "show" {
+        if rest.len() != 0 {
+            fail ConfigError.Usage { detail: "config show takes no arguments" }
+        }
+        let cfg = load_effective_path(path)?
+        print_line(Config.show_json(cfg))?
+    } else if sub == "get" {
+        if rest.len() != 1 {
+            fail ConfigError.Usage { detail: "config get requires KEY" }
+        }
+        let key = rest[0].clone()
+        if !Config.is_key(key) {
+            fail ConfigError.UnknownKey { key: key }
+        }
+        let cfg = load_effective_path(path)?
+        let .Some(value) = Config.value(cfg, key) else {
+            fail ConfigError.UnknownKey { key: key.clone() }
+        }
+        print_line(value)?
+    } else if sub == "set" {
+        if rest.len() != 2 {
+            fail ConfigError.Usage { detail: "config set requires KEY VALUE" }
+        }
+        let key = rest[0].clone()
+        let value = rest[1].clone()
+        if !Config.is_key(key) {
+            fail ConfigError.UnknownKey { key: key }
+        }
+        let file = Config.load_file(path)?
+        file.set(key, value)?
+        Config.save_file(path, file)?
+        let merged = Config.from_file(file)
+        let .Some(canon) = Config.value(merged, key) else {
+            fail ConfigError.UnknownKey { key: key.clone() }
+        }
+        let line = std.text.with_capacity(key.len() + canon.len() + 3)
+        line.push(key)
+        line.push(" = ")
+        line.push(canon)
+        print_line(line)?
+    } else if sub == "unset" {
+        if rest.len() != 1 {
+            fail ConfigError.Usage { detail: "config unset requires KEY" }
+        }
+        let key = rest[0].clone()
+        if !Config.is_key(key) {
+            fail ConfigError.UnknownKey { key: key }
+        }
+        let exists = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { .. } => fail ConfigError.Io { detail: "cannot access $path" },
+        }
+        if exists {
+            let file = Config.load_file(path)?
+            file.unset(key)?
+            Config.save_file(path, file)?
+        }
+        let line = std.text.with_capacity(key.len() + 7)
+        line.push(key)
+        line.push(" unset")
+        print_line(line)?
+    } else if sub == "reset" {
+        if rest.len() != 0 {
+            fail ConfigError.Usage { detail: "config reset takes no arguments" }
+        }
+        Config.remove_file(path)?
+        let line = std.text.with_capacity(path.len() + 15)
+        line.push("config reset: ")
+        line.push(path)
+        print_line(line)?
+    } else {
+        fail ConfigError.Usage { detail: "unknown config subcommand: $sub" }
+    }
+}
+
+priv fn opt_value(args: Vec<str>, i: u64, a: str, name: str) -> Option<(str, u64)> {
+    if a == name {
+        if i + 1 >= args.len() {
+            return .None
+        }
+        return .Some((args[i + 1].clone(), i + 2))
+    }
+    let nlen = name.len()
+    if a.len() > nlen && a.starts_with(name) && a.byte(nlen) == 61u8 {
+        return .Some((a[nlen + 1..a.len()].clone(), i + 1))
+    }
+    .None
+}
+
+priv fn run_setup_cmd(args: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { ConfigError } {
+    let relay_mode = "public"
+    let pass_opt: Option<str> = .None
+    let bind_opt: Option<str> = .None
+    let port_opt: Option<u16> = .None
+    let data_ports_opt: Option<Vec<u16>> = .None
+    let bind_given = false
+    let port_given = false
+    let data_ports_given = false
+    let web_bind_opt: Option<str> = .None
+    let web_public_opt: Option<str> = .None
+    let web_dist_opt: Option<str> = .None
+    let tunnel = "none"
+    let profile = "croc-bleed"
+    let json_flag = false
+    let explicit: Option<str> = .None
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--relay" || a.starts_with("--relay=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--relay") else {
+                fail ConfigError.Usage { detail: "--relay requires a value (public or own)" }
+            }
+            relay_mode = v
+            i = ni
+        } else if a == "--pass" || a.starts_with("--pass=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--pass") else {
+                fail ConfigError.Usage { detail: "--pass requires a value" }
+            }
+            pass_opt = .Some(v)
+            i = ni
+        } else if a == "--bind" || a.starts_with("--bind=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--bind") else {
+                fail ConfigError.Usage { detail: "--bind requires a value" }
+            }
+            bind_opt = .Some(v)
+            bind_given = true
+            i = ni
+        } else if a == "--port" || a.starts_with("--port=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--port") else {
+                fail ConfigError.Usage { detail: "--port requires a value" }
+            }
+            let .Some(p) = parse_port_value(v) else {
+                fail ConfigError.InvalidValue { key: "port", value: v, reason: "port must be 1..65535" }
+            }
+            port_opt = .Some(p)
+            port_given = true
+            i = ni
+        } else if a == "--data-ports" || a.starts_with("--data-ports=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--data-ports") else {
+                fail ConfigError.Usage { detail: "--data-ports requires a value" }
+            }
+            let .Some(list) = parse_data_ports_value(v) else {
+                fail ConfigError.InvalidValue { key: "data_ports", value: v, reason: "expected comma-separated ports in 1..65535" }
+            }
+            data_ports_opt = .Some(list)
+            data_ports_given = true
+            i = ni
+        } else if a == "--web-bind" || a.starts_with("--web-bind=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--web-bind") else {
+                fail ConfigError.Usage { detail: "--web-bind requires a value" }
+            }
+            web_bind_opt = .Some(v)
+            i = ni
+        } else if a == "--web-public" || a.starts_with("--web-public=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--web-public") else {
+                fail ConfigError.Usage { detail: "--web-public requires a value" }
+            }
+            web_public_opt = .Some(v)
+            i = ni
+        } else if a == "--web-dist" || a.starts_with("--web-dist=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--web-dist") else {
+                fail ConfigError.Usage { detail: "--web-dist requires a value" }
+            }
+            web_dist_opt = .Some(v)
+            i = ni
+        } else if a == "--tunnel" || a.starts_with("--tunnel=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--tunnel") else {
+                fail ConfigError.Usage { detail: "--tunnel requires a value (none or opentunnel)" }
+            }
+            tunnel = v
+            i = ni
+        } else if a == "--profile" || a.starts_with("--profile=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--profile") else {
+                fail ConfigError.Usage { detail: "--profile requires a value" }
+            }
+            profile = v
+            i = ni
+        } else if a == "--config" || a.starts_with("--config=") {
+            let .Some((v, ni)) = opt_value(args, i, a, "--config") else {
+                fail ConfigError.Usage { detail: "--config requires a path" }
+            }
+            explicit = .Some(v)
+            i = ni
+        } else if a == "--json" {
+            json_flag = true
+            i += 1
+        } else {
+            fail ConfigError.Usage { detail: "unknown setup option: $a" }
+        }
+    }
+    if relay_mode != "public" && relay_mode != "own" {
+        fail ConfigError.InvalidValue { key: "relay", value: relay_mode, reason: "expected public or own" }
+    }
+    if tunnel != "none" && tunnel != "opentunnel" {
+        fail ConfigError.InvalidValue { key: "tunnel", value: tunnel, reason: "expected none or opentunnel" }
+    }
+    if relay_mode == "public" && (bind_given || port_given || data_ports_given) {
+        fail ConfigError.Usage { detail: "--bind, --port and --data-ports are only valid with --relay own" }
+    }
+    if tunnel == "opentunnel" && profile.trim().len() == 0 {
+        fail ConfigError.InvalidValue { key: "profile", value: profile, reason: "must not be empty" }
+    }
+    let path = config_path_for(explicit)
+    let existing = Config.load_file(path)?
+    let existing_cfg = Config.from_file(existing)
+    existing_cfg.apply_env(std.sys.Env.var_non_empty("CROC_BLEED_RELAY"), std.sys.Env.var_non_empty("CROC_BLEED_PASS"))?
+    let pass = existing_cfg.pass.clone()
+    if pass_opt is .Some(v) {
+        pass = v.clone()
+    }
+    let bind = DEFAULT_BIND
+    if bind_opt is .Some(v) {
+        let .Some(canon) = parse_bind_value(v) else {
+            fail ConfigError.InvalidValue { key: "bind", value: v, reason: "expected a non-empty host without spaces" }
+        }
+        bind = canon
+    }
+    let port: u16 = DEFAULT_PORT
+    if port_opt is .Some(p) {
+        port = p
+    }
+    let data_ports = Config.defaults().data_ports.clone()
+    if data_ports_opt is .Some(list) {
+        data_ports = list.clone()
+    }
+    let web_bind = DEFAULT_WEB_BIND
+    if web_bind_opt is .Some(v) {
+        let .Some(canon) = parse_web_bind_value(v) else {
+            fail ConfigError.InvalidValue { key: "web_bind", value: v, reason: "expected HOST:PORT with a non-zero port" }
+        }
+        web_bind = canon
+    }
+    let web_public = DEFAULT_WEB_PUBLIC
+    if web_public_opt is .Some(v) {
+        let .Some(canon) = parse_web_public_value(v) else {
+            fail ConfigError.InvalidValue { key: "web_public", value: v, reason: "expected HOST or HOST:PORT" }
+        }
+        web_public = canon
+    }
+    let web_dist = DEFAULT_WEB_DIST
+    if web_dist_opt is .Some(v) {
+        let .Some(canon) = parse_web_dist_value(v) else {
+            fail ConfigError.InvalidValue { key: "web_dist", value: v, reason: "must not be empty" }
+        }
+        web_dist = canon
+    }
+    let relay_addr = if relay_mode == "own" {
+        Web.format_address("127.0.0.1", port)
+    } else {
+        DEFAULT_RELAY
+    }
+    let tunnel_host: Option<str> = .None
+    if tunnel == "opentunnel" {
+        let host = run_opentunnel(profile, web_bind)?
+        let .Some(canon) = parse_web_public_value(host) else {
+            fail ConfigError.InvalidValue { key: "web_public", value: host, reason: "opentunnel returned an invalid hostname" }
+        }
+        web_public = canon.clone()
+        tunnel_host = .Some(canon)
+    }
+    let file = existing
+    file.set("pass", pass)?
+    file.set("relay", relay_addr)?
+    file.set("relay_mode", relay_mode)?
+    file.set("web_bind", web_bind)?
+    file.set("web_public", web_public)?
+    file.set("web_dist", web_dist)?
+    if relay_mode == "own" {
+        file.set("bind", bind)?
+        file.set("port", format_port(port))?
+        file.set("data_ports", format_data_ports(data_ports))?
+    }
+    Config.save_file(path, file)?
+    let eff = Config.from_file(file)
+    eff.apply_env(std.sys.Env.var_non_empty("CROC_BLEED_RELAY"), std.sys.Env.var_non_empty("CROC_BLEED_PASS"))?
+    if json_flag {
+        let out = SetupOutput {
+            config_path: path.clone(),
+            relay: eff.relay.clone(),
+            pass: eff.pass.clone(),
+            bind: eff.bind.clone(),
+            port: eff.port.to_u64(),
+            data_ports: to_u64_ports(eff.data_ports),
+            web_bind: eff.web_bind.clone(),
+            web_public: eff.web_public.clone(),
+            web_dist: eff.web_dist.clone(),
+            web_relays: eff.effective_web_relays(),
+            relay_mode: eff.relay_mode.clone(),
+            tunnel_host: tunnel_host.clone(),
+        }
+        print_line(std.json.encode(out))?
+    } else {
+        print_line("config: $path")?
+        print_line("relay: ${eff.relay}")?
+        print_line("pass: ${eff.pass}")?
+        print_line("relay_mode: ${eff.relay_mode}")?
+        print_line("web_bind: ${eff.web_bind}")?
+        print_line("web_public: ${eff.web_public}")?
+        if tunnel_host is .Some(h) {
+            print_line("tunnel_host: $h")?
+        }
+        print_line("next: croc-bleed relay")?
+        print_line("      croc-bleed web")?
+    }
+}
+
+priv fn run_opentunnel(profile: str, target: str) -> str needs { std.sys.Process } fails { ConfigError } {
+    let cmd = std.sys.command("opentunnel")
+    std.sys.arg(mut cmd, "--profile")
+    std.sys.arg(mut cmd, profile)
+    std.sys.arg(mut cmd, "route")
+    std.sys.arg(mut cmd, "add")
+    std.sys.arg(mut cmd, "@")
+    std.sys.arg(mut cmd, target)
+    let _route = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => fail ConfigError.Tunnel { detail: "cannot run opentunnel" },
+        std.sys.Nonzero { output } => fail ConfigError.Tunnel { detail: "`opentunnel --profile $profile route add @ $target` failed: ${output.stderr.trim()}" },
+    }
+    let cmd2 = std.sys.command("opentunnel")
+    std.sys.arg(mut cmd2, "--profile")
+    std.sys.arg(mut cmd2, profile)
+    std.sys.arg(mut cmd2, "status")
+    let status_out = std.sys.Process.run(cmd2) catch {
+        std.sys.IoError { .. } => fail ConfigError.Tunnel { detail: "cannot run opentunnel status" },
+        std.sys.Nonzero { output } => fail ConfigError.Tunnel { detail: "`opentunnel --profile $profile status` failed: ${output.stderr.trim()}" },
+    }
+    let .Some(host) = parse_opentunnel_hostname(status_out.stdout) else {
+        fail ConfigError.Tunnel { detail: "`opentunnel status` output has no Hostname line" }
+    }
+    host
 }

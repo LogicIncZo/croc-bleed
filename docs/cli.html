@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CLI &amp; relay — croc-bleed docs</title>
-  <meta name="description" content="croc-bleed command line: relay, send, receive and web subcommands, flags, and code phrases.">
+  <meta name="description" content="croc-bleed command line: relay, send, receive, web, config and setup subcommands, flags, config file, opentunnel and code phrases.">
   <meta property="og:title" content="CLI &amp; relay — croc-bleed docs">
   <meta property="og:image" content="https://logicinczo.github.io/croc-bleed/brand/og.png">
   <meta name="theme-color" content="#0b0e11">
@@ -32,7 +32,7 @@
     <section class="hero">
       <div class="kicker">cli &amp; relay</div>
       <h1>Build and run</h1>
-      <p class="lede">One Blood package produces the binary with four subcommands: <code>relay</code>, <code>send</code>, <code>receive</code>, and <code>web</code>.</p>
+      <p class="lede">One Blood package produces the binary with six subcommands: <code>relay</code>, <code>send</code>, <code>receive</code>, <code>web</code>, <code>config</code>, and <code>setup</code>.</p>
     </section>
 
     <p>Prebuilt binaries — Linux x64, Linux arm64, macOS arm64, Windows x64, with <code>SHA256SUMS.txt</code> — are published on the <a href="https://github.com/LogicIncZo/croc-bleed/releases">GitHub Releases page</a>. Or build from source:</p>
@@ -40,22 +40,79 @@
 blood build croc_bleed.main -o croc-bleed</code></pre>
 
     <h2>relay</h2>
-    <pre><code>./croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS]</code></pre>
+    <pre><code>./croc-bleed relay [--bind HOST] [--port PORT] [--data-ports P1,P2,...] [--pass PASS] [--config PATH]</code></pre>
     <p>Defaults: <code>--bind 127.0.0.1</code>, <code>--port 9009</code>, data ports <code>9010,9011,9012,9013</code>, pass <code>pass123</code>. The relay pairs two peers in a room, sends <code>0x01</code> keepalives while waiting, answers framed <code>ping</code> with <code>pong</code>, enforces the relay password, and pipes bytes opaquely once paired. Change the shared password outside local testing.</p>
 
     <h2>send</h2>
-    <pre><code>./croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] &lt;file&gt;...</code></pre>
-    <p>Waits for a receiver, negotiates the peer handshake, offers <code>fileinfo</code>, and streams chunks. If <code>--code</code> is omitted it generates a three-word code from the v11.7.5 wordlist. Chains can be 3 words, 4 words, or legacy ≥6-character strings.</p>
+    <pre><code>./croc-bleed send [--relay HOST:PORT] [--pass PASS] [--code CODE] [--config PATH] &lt;file&gt;...</code></pre>
+    <p>Waits for a receiver, negotiates the peer handshake, offers <code>fileinfo</code>, and streams chunks. If <code>--code</code> is omitted it generates a three-word code from the v11.7.5 wordlist. Chains can be 3 words, 4 words, or legacy ≥6-character strings. Prints <code>Code:</code>, <code>Relay:</code> and <code>Pass:</code> lines on stdout before waiting.</p>
 
     <h2>receive</h2>
-    <pre><code>./croc-bleed receive [--relay HOST:PORT] [--pass PASS] &lt;code&gt;</code></pre>
-    <p>Connects, authenticates the code, accepts the offer, writes files into the current directory (path traversal is rejected), verifies each file's XXH64, and sends <code>finished</code>.</p>
+    <pre><code>./croc-bleed receive [--relay HOST:PORT] [--pass PASS] [--config PATH] &lt;code&gt;</code></pre>
+    <p>Connects, authenticates the code, accepts the offer, writes files into the current directory (path traversal is rejected), verifies each file's XXH64, and sends <code>finished</code>. <code>--code CODE</code> is also accepted instead of the positional code.</p>
 
     <h2>web</h2>
     <pre><code>./croc-bleed web --bind 127.0.0.1:9014 --public localhost:9014 \
   --relay-host 127.0.0.1 --relay-port 9009 \
-  --ports 9009,9010,9011,9012,9013 --pass pass123 --dist webdist</code></pre>
-    <p>Serves the branded landing page at <code>/</code>, the official v11.7.5 web client at <code>/app/</code>, the croc-bleed blog at <code>/blog/</code>, <code>/config.js</code>, <code>/healthz</code>, and the <code>/ws</code> WebSocket-to-relay bridge. Open <code>http://localhost:9014/</code> in a browser, or <code>/?code=&lt;code&gt;</code> for a receive link. Flags: <code>--bind</code>, <code>--public</code>, <code>--relays</code>, <code>--ports</code>, <code>--pass</code>, <code>--dist</code>, <code>--relay-host</code>, <code>--relay-port</code>.</p>
+  --ports 9009,9010,9011,9012,9013 --pass pass123 --dist webdist [--config PATH]</code></pre>
+    <p>Serves the branded landing page at <code>/</code>, the official v11.7.5 web client at <code>/app/</code>, the croc-bleed blog at <code>/blog/</code>, <code>/config.js</code>, <code>/healthz</code>, and the <code>/ws</code> WebSocket-to-relay bridge. Open <code>http://localhost:9014/</code> in a browser, or <code>/?code=&lt;code&gt;</code> for a receive link. Flags: <code>--bind</code>, <code>--public</code>, <code>--relays</code>, <code>--ports</code>, <code>--pass</code>, <code>--dist</code>, <code>--relay-host</code>, <code>--relay-port</code>, <code>--config</code>. Without flags, values come from the config file (defaults: bind <code>127.0.0.1:9014</code>, public <code>localhost:5173</code>, relay derived from <code>relay</code>, allowlist derived from control + data ports, dist <code>webdist</code>).</p>
+
+    <h2>config file and precedence</h2>
+    <p>All subcommands accept <code>--config PATH</code>. The config file is JSON containing only explicitly set keys; a missing file means defaults. Resolution order: <code>--config PATH</code> &gt; <code>CROC_BLEED_CONFIG</code> &gt; <code>$XDG_CONFIG_HOME/croc-bleed/config.json</code> &gt; <code>$HOME/.config/croc-bleed/config.json</code>.</p>
+    <p><strong>Effective value precedence:</strong> CLI flag &gt; env (<code>CROC_BLEED_RELAY</code> overrides <code>relay</code>, <code>CROC_BLEED_PASS</code> overrides <code>pass</code>; no other keys have env overrides) &gt; config file &gt; defaults.</p>
+    <table>
+      <tr><th>key</th><th>default</th><th>accepted value</th></tr>
+      <tr><td><code>relay</code></td><td><code>1.getcroc.com:9009</code></td><td><code>HOST:PORT</code>, non-zero port</td></tr>
+      <tr><td><code>pass</code></td><td><code>pass123</code></td><td>string</td></tr>
+      <tr><td><code>bind</code></td><td><code>127.0.0.1</code></td><td>non-empty host without spaces</td></tr>
+      <tr><td><code>port</code></td><td><code>9009</code></td><td>port <code>1..65535</code></td></tr>
+      <tr><td><code>data_ports</code></td><td><code>[9010,9011,9012,9013]</code></td><td>non-empty array of ports</td></tr>
+      <tr><td><code>web_bind</code></td><td><code>127.0.0.1:9014</code></td><td><code>HOST:PORT</code> (port defaults to 9014 if omitted)</td></tr>
+      <tr><td><code>web_public</code></td><td><code>localhost:5173</code></td><td><code>HOST</code> or <code>HOST:PORT</code></td></tr>
+      <tr><td><code>web_dist</code></td><td><code>webdist</code></td><td>non-empty directory path</td></tr>
+      <tr><td><code>web_relays</code></td><td>unset (derived from <code>relay</code>)</td><td>array of relay <code>HOST:PORT</code></td></tr>
+      <tr><td><code>relay_mode</code></td><td><code>public</code></td><td><code>public</code> or <code>own</code> (informational)</td></tr>
+    </table>
+
+    <h2>config</h2>
+    <pre><code>./croc-bleed config path [--config PATH]
+./croc-bleed config show [--config PATH]
+./croc-bleed config get KEY [--config PATH]
+./croc-bleed config set KEY VALUE [--config PATH]
+./croc-bleed config unset KEY [--config PATH]
+./croc-bleed config reset [--config PATH]</code></pre>
+    <p><code>path</code> prints the resolved config file path. <code>show</code> prints all effective keys as pretty JSON (with env applied); <code>get KEY</code> prints one effective value. <code>set KEY VALUE</code> validates, canonicalizes and persists one key (printing <code>KEY = VALUE</code>). <code>unset KEY</code> removes a key from the file; <code>reset</code> deletes the config file (a missing file is not an error).</p>
+    <pre><code>./croc-bleed config path
+./croc-bleed config show
+./croc-bleed config set pass s3cret
+./croc-bleed config get relay
+./croc-bleed config unset web_relays</code></pre>
+
+    <h2>setup</h2>
+    <pre><code>./croc-bleed setup [--relay public|own] [--pass PASS] [--bind HOST] [--port PORT]
+  [--data-ports LIST] [--web-bind HOST:PORT] [--web-public HOST[:PORT]]
+  [--web-dist DIR] [--tunnel none|opentunnel] [--profile NAME]
+  [--config PATH] [--json]</code></pre>
+    <p>Writes the config file (creating parent directories) and prints the result. It never starts or restarts <code>relay</code> or <code>web</code>. Existing keys the command does not manage (such as <code>web_relays</code>) are preserved; without <code>--pass</code> the existing effective pass (or default <code>pass123</code>) is kept.</p>
+    <ul>
+      <li><strong>Public relay</strong> (<code>--relay public</code>, default): writes <code>relay=1.getcroc.com:9009</code>, <code>relay_mode=public</code>, plus <code>pass</code>, <code>web_bind</code>, <code>web_public</code>, <code>web_dist</code>. <code>--bind</code>, <code>--port</code> and <code>--data-ports</code> are rejected (usage error) in public mode.</li>
+      <li><strong>Own relay</strong> (<code>--relay own</code>): writes <code>relay=127.0.0.1:&lt;port&gt;</code> (default <code>127.0.0.1:9009</code>), <code>relay_mode=own</code>, and <code>bind</code>/<code>port</code>/<code>data_ports</code> (defaults <code>127.0.0.1</code>, <code>9009</code>, <code>9010,9011,9012,9013</code>).</li>
+      <li><strong>Tunnel</strong> (<code>--tunnel opentunnel</code>, with <code>--profile NAME</code>, default profile <code>croc-bleed</code>): runs <code>opentunnel --profile NAME route add @ &lt;web-bind&gt;</code> then <code>opentunnel --profile NAME status</code>, reads the <code>Hostname:</code> line, and stores <code>web_public</code> as that <code>&lt;host&gt;.opentunnel.xyz</code>. If <code>opentunnel</code> is missing or either command fails, setup exits 1 and does not write the config.</li>
+      <li><strong><code>--json</code></strong> prints one JSON object: <code>config_path</code>, <code>relay</code>, <code>pass</code>, <code>bind</code>, <code>port</code>, <code>data_ports</code>, <code>web_bind</code>, <code>web_public</code>, <code>web_dist</code>, <code>web_relays</code>, <code>relay_mode</code>, and <code>tunnel_host</code> when a tunnel was created.</li>
+    </ul>
+    <pre><code># default public relay
+./croc-bleed setup --relay public --json
+
+# self-hosted relay + public web UI through opentunnel
+PASS=$(openssl rand -hex 16)
+./croc-bleed setup --relay own --pass "$PASS" \
+  --web-dist "$PWD/webdist" --tunnel opentunnel --profile my-croc-profile --json
+
+# after setup, start the servers
+./croc-bleed relay &amp;
+./croc-bleed web --dist "$PWD/webdist" &amp;</code></pre>
+    <p><strong>opentunnel limitation:</strong> opentunnel is a blind TLS tunnel that exposes one TCP port per route; route <code>@</code> → <code>127.0.0.1:9014</code> publishes the web server. Browser ↔ CLI transfers work through it because the web UI's <code>/ws</code> bridge dials the local relay (<code>127.0.0.1:9009</code>). The croc relay protocol itself is plain TCP on control port 9009 plus data ports 9010–9013, which one single-port TLS tunnel cannot carry: remote CLI peers must use the default public relay <code>1.getcroc.com:9009</code> or a relay with directly reachable TCP ports (LAN / port-forward). Own-relay + opentunnel serves browser transfers publicly and local CLI transfers over <code>127.0.0.1:9009</code>.</p>
+    <p>Agents can follow the tracked skill at <code>skills/croc-bleed/SKILL.md</code> in the repository for the setup decision flow, opentunnel safety rules, and send/receive recipes.</p>
 
     <h2>Using it with the official CLI</h2>
     <p>The official croc CLI interoperates in both directions over a croc-bleed relay:</p>

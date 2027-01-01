@@ -37,8 +37,12 @@ elliptic-curve arithmetic implemented in `src/bigint.blood` + `src/ec.blood` + `
   `/config.js`, `/healthz`, curl/wget installer negotiation (`default.txt`), SPA fallback, cache headers,
   and the `/ws` RFC6455 WebSocket-to-relay TCP bridge (port/address allowlist, Origin check, 64 KiB
   server→browser messages, ping/pong, fragmentation, multiple concurrent sessions).
-- CLI: `relay`, `send`, `receive`, `web` with `--relay`, `--pass`, `--code`, `--bind`, `--port`,
-  `--data-ports`, `--public`, `--relays`, `--ports`, `--dist`, `--relay-host`, `--relay-port`.
+- CLI: `relay`, `send`, `receive`, `web`, `config`, `setup` with `--relay`, `--pass`, `--code`,
+  `--bind`, `--port`, `--data-ports`, `--public`, `--relays`, `--ports`, `--dist`, `--relay-host`,
+  `--relay-port`, `--config`, and JSON config file / env precedence.
+- Config/setup workflow: `croc-bleed setup --relay public|own ... --tunnel none|opentunnel`
+  and `croc-bleed config path|show|get|set|unset|reset`, documented below and in the tracked
+  agent skill `skills/croc-bleed/SKILL.md`.
 
 ## Brand
 
@@ -96,9 +100,78 @@ croc --relay 127.0.0.1:9009 --pass pass123 --yes send --code word-one-two file.b
 
 (Official croc receive uses `croc [flags] <code>`, not `croc receive <code>`.)
 
+## Configuration and agent setup
+
+All subcommands read a JSON config file. Precedence: **CLI flag > env (`CROC_BLEED_RELAY`,
+`CROC_BLEED_PASS` for those two keys only) > config file > built-in defaults**. Config path
+resolution: `--config PATH` > `CROC_BLEED_CONFIG` > `$XDG_CONFIG_HOME/croc-bleed/config.json` >
+`$HOME/.config/croc-bleed/config.json`; a missing file means default settings.
+
+| key | default | notes |
+|---|---|---|
+| `relay` | `1.getcroc.com:9009` | `HOST:PORT`, non-zero port |
+| `pass` | `pass123` | shared relay password |
+| `bind` | `127.0.0.1` | relay bind host |
+| `port` | `9009` | relay control port (`1..65535`) |
+| `data_ports` | `[9010,9011,9012,9013]` | non-empty array of ports |
+| `web_bind` | `127.0.0.1:9014` | web listen `HOST:PORT` |
+| `web_public` | `localhost:5173` | public `HOST[:PORT]` shown to the web client |
+| `web_dist` | `webdist` | static web assets directory |
+| `web_relays` | unset (derived from `relay`) | optional list of relay `HOST:PORT` |
+| `relay_mode` | `public` | informational: `public` or `own` |
+
+The file stores only keys explicitly set; `--config PATH` is accepted by `relay`, `web`, `send`,
+`receive`, `config`, and `setup`.
+
+```sh
+# Inspect / edit the config
+croc-bleed config path
+croc-bleed config show
+croc-bleed config get relay
+croc-bleed config set pass s3cret
+croc-bleed config unset web_relays
+croc-bleed config reset
+
+# Setup: default public getcroc.com relay (zero infrastructure)
+croc-bleed setup --relay public --json
+# -> writes relay=1.getcroc.com:9009, pass=pass123 (unless --pass/existing)
+
+# Setup: self-hosted relay + public web UI through opentunnel
+croc-bleed setup --relay own --pass "$(openssl rand -hex 16)" \
+  --web-dist "$PWD/webdist" --tunnel opentunnel --profile my-croc-profile --json
+```
+
+`setup` writes config only — it does not start servers. `--relay own` writes
+`relay=127.0.0.1:<port>` (default `127.0.0.1:9009`), `relay_mode=own`, and `bind`/`port`/
+`data_ports`; `--bind`, `--port`, and `--data-ports` are rejected with `--relay public`.
+`--tunnel opentunnel` runs `opentunnel --profile NAME route add @ <web-bind>` and `opentunnel
+--profile NAME status`, reads the `Hostname:` line, and stores `web_public` as that
+`<host>.opentunnel.xyz` name; if `opentunnel` is missing or fails, setup exits 1 without writing
+config. `--json` prints the resulting fields (`config_path`, `relay`, `pass`, `bind`, `port`,
+`data_ports`, `web_bind`, `web_public`, `web_dist`, `web_relays`, `relay_mode`, and
+`tunnel_host` when a tunnel was created).
+
+**Tunnel limitation:** opentunnel is a blind TLS tunnel exposing one TCP port per route (the
+web server on 9014). The web UI's `/ws` bridge makes browser ↔ CLI transfers work through it,
+but the croc relay protocol itself uses five plain TCP ports (control 9009 + data 9010–9013),
+which one single-port TLS tunnel cannot carry. Remote CLI peers must use the default public
+relay `1.getcroc.com:9009` (or a relay whose ports are directly reachable); own-relay +
+opentunnel serves browser transfers publicly and local CLI transfers over `127.0.0.1:9009`.
+
+Start servers after setup (ports 9009–9013 TCP + web 9014 unless bound elsewhere):
+
+```sh
+./croc-bleed relay &
+./croc-bleed web --dist "$PWD/webdist" &
+```
+
+Agent-facing instructions live in the tracked skill `skills/croc-bleed/SKILL.md` (also
+symlinked into the local OpenCode skills directory on machines where it is installed at
+`/root/.config/opencode/skills/croc-bleed`).
+
 ## Verified
 
-- `blood check`, `blood test` (46 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
+- `blood check`, `blood test` (58 tests, including exact Go `pake/v3.2.2` SPAKE2 vectors for
   SIEC255 and P-384), `blood lint` (0 findings), `blood build`.
 - Bidirectional byte-for-byte interop with official `croc` v11.7.5 (250 KB random binary,
   small text, and empty file) in all three directions: official → Blood, Blood → official,

@@ -2,7 +2,8 @@
 
 Clean-room Blood implementation of the `croc` v11.7.5 wire protocol. Single Blood
 package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), entry
-`croc_bleed.main` → CLI subcommands `relay` / `send` / `receive` (alias `recv`) / `web`.
+`croc_bleed.main` → CLI subcommands `relay` / `send` / `receive` (alias `recv`) / `web` /
+`config` / `setup`.
 
 ## Read first
 - `CONTRACT.md` — the protocol contract: constants, exact JSON key names/order, per-module
@@ -15,8 +16,17 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 
 ## Commands
 - Inner loop `blood test`; finish gate `blood check && blood lint` (verified green on
-  2027-01-01: check ok, 0 lint findings, 46/46 tests). CI runs all three plus a `--release`
+  2027-01-01: check ok, 0 lint findings, 58/58 tests). CI runs all three plus a `--release`
   build and the browser E2E.
+- Config and setup: `src/config.blood` holds the JSON config schema/defaults/validation and
+  `src/main.blood` implements `config path|show|get|set|unset|reset` and `setup --relay
+  public|own ... --tunnel none|opentunnel`. Config file path: `--config PATH` >
+  `CROC_BLEED_CONFIG` > `$XDG_CONFIG_HOME/croc-bleed/config.json` >
+  `$HOME/.config/croc-bleed/config.json`. Effective values: CLI flag > env
+  (`CROC_BLEED_RELAY`, `CROC_BLEED_PASS`) > config file > defaults (`relay
+  1.getcroc.com:9009`, `pass pass123`, `bind 127.0.0.1`, `port 9009`, data ports
+  9010–9013, `web_bind 127.0.0.1:9014`, `web_public localhost:5173`, `web_dist webdist`,
+  `relay_mode public`). `setup` writes config only and never starts servers.
 - Single test: `blood test -k <substring>` (`--exact` for the full name); `blood test --list`
   to enumerate. `blood lint --fix [--dry-run]` exists; lint exits 1 on warnings.
 - Parallel agents/lanes must each use their own store:
@@ -40,6 +50,15 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
   9014; its `--pass` is in `/home/workspace/Services/croc-bleed/relay.pass`, not `pass123`).
   Do not kill them. Run test instances elsewhere (relay 9509 + data 9510–9513, web 9514;
   E2E default base 19509) or launches die at bind with `TransferError.Io`.
+- Production opentunnel uses its own XDG-isolated profile via
+  `/home/workspace/Services/croc-bleed/opentunnel.sh` (`--profile croc-bleed`, config under
+  `Services/croc-bleed/opentunnel/`). **Never run the real `opentunnel` in tests or with the
+  default-XDG `croc-bleed` profile** — that collides with/creates a real tunnel. Test
+  `setup --tunnel opentunnel` with a stub `opentunnel` on a prepended PATH dir and no
+  `/usr/bin` fallback (note `/bin` is a symlink to `/usr/bin` on this host; for missing-binary
+  cases use a PATH with only the stub-less dir / a stub that fails). `opentunnel` is a blind
+  TLS tunnel exposing one TCP port per route, so the web UI (9014) works through it but the
+  relay's five plain TCP ports (9009–9013) cannot be tunneled.
 - The **public** site `https://send.cashlessconsumer.in` is NOT served from this repo: it runs
   on host `ocione` (systemd `croc-web`) with `--dist /opt/croc-bleed/webdist`. Publishing a
   webdist change means syncing the tree there (a backup is kept at
@@ -49,8 +68,10 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 
 ## Layout and wire-exactness
 - Modules in `src/`: crypto `bigint`/`ec`/`spake2`; wire `frame`/`message`/`wordlist`/
-  `codephrase`; `relay`; `client`; `web` (HTTP + `/ws` WebSocket-to-TCP bridge); `main` (CLI).
-  Tests are siblings `*_tests.blood` in `src/`.
+  `codephrase`; config `config`; `relay`; `client`; `web` (HTTP + `/ws` WebSocket-to-TCP
+  bridge); `main` (CLI). Tests are siblings `*_tests.blood` in `src/`.
+- Agent skill lives at the tracked path `skills/croc-bleed/SKILL.md` (symlinked to
+  `/root/.config/opencode/skills/croc-bleed` on this host; `.opencode/` is gitignored).
 - Wire-exactness beats idiomatic code; several things are asserted byte-for-byte in tests:
   - `spake2.blood` hand-builds the Go `pake` JSON: fixed key order plus Unicode subscripts
     (`Uᵤ`, `Xᵥ`, `Aα`, …) and explicit `null`s — expected strings live in `spake2_tests.blood`.
@@ -102,6 +123,6 @@ package (`package.blood` at the root, namespace `croc_bleed`, `src: "src"`), ent
 - Pushing a `v*` tag triggers `release.yml` (linux-x64/arm64, macos-arm64, windows-x64 +
   `SHA256SUMS.txt`); `ci.yml` runs on pushes to `main` and on PRs.
 - Tag numbers are **not** chronological: `v0.1.0` is an annotated tag on an older commit
-  (2026-12-31, Windows PATH fix) that is an ancestor of `main`, while `v0.0.5` (2027-01-01)
-  is HEAD and matches `package.blood` version `0.0.5`. Check
+  (2026-12-31, Windows PATH fix) that is an ancestor of `main`, while `v0.0.6` (2027-01-01)
+  is HEAD and matches `package.blood` version `0.0.6`. Check
   `git for-each-ref refs/tags` before tagging or bumping the version.

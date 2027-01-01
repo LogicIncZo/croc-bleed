@@ -1,6 +1,6 @@
 Package {
     name: "croc_bleed"
-    version: "0.0.5"
+    version: "0.0.6"
     src: "src"
     entry: "croc_bleed.main"
     ffi: Ffi {}
