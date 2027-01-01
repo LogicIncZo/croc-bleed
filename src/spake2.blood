@@ -2,6 +2,14 @@ namespace croc_bleed
 
 const IDENTITY_DOMAIN: str = "github.com/schollz/pake/v3/identity-bound-session-key/v1"
 
+/// Why a PAKE update rejected its peer message.
+@derive(Eq, Show, Copy)
+pub enum PakeError {
+    Malformed,
+    Role,
+    OffCurve,
+}
+
 pub struct PakeState {
     curve: Curve,
     role: u8,
@@ -158,8 +166,14 @@ priv fn get_big(c: std.json.Cursor, key: str) -> Option<Big> {
     let k = fc.kind() ?? .Null
     if k is .Number {
         let raw: [u8] = try { fc.raw()? } catch { std.json.Bad { .. } => [] }
-        if raw.len() == 0 {
+        if raw.len() == 0 || raw.len() > 1024 {
             return .None
+        }
+        for i in 0..raw.len() {
+            let ch = raw[i]
+            if ch < '0' || ch > '9' {
+                return .None
+            }
         }
         let text = std.text.from_utf8_slice(raw) ?? ""
         return .Some(Big.from_dec(text))
@@ -167,26 +181,27 @@ priv fn get_big(c: std.json.Cursor, key: str) -> Option<Big> {
     .None
 }
 
-priv fn big_field(c: std.json.Cursor, key: str) -> Big {
-    loop {
-        if get_big(c, key) is .Some(v) {
-            break v
-        }
-        assert(false)
-    }
+priv fn big_field(c: std.json.Cursor, key: str) -> Big fails { PakeError } {
+    let got = get_big(c, key)
+    let .Some(v) = got else { fail PakeError.Malformed }
+    v
 }
 
-pub fn PakeState.update(s: PakeState, peer_json: str) -> PakeState {
+pub fn PakeState.update(s: PakeState, peer_json: str) -> PakeState fails { PakeError } {
     let jb = std.bytes.of_str(peer_json)
     let cur = std.json.Cursor.new(jb)
-    let role_big = big_field(cur, "Role")
+    let role_big = big_field(cur, "Role")?
     let peer_role: u8 = if Big.is_zero(role_big) { 0 } else { 1 }
-    assert(peer_role != s.role)
+    if peer_role == s.role {
+        fail PakeError.Role
+    }
     if s.role == 1 {
-        let xu = big_field(cur, "Xᵤ")
-        let xv = big_field(cur, "Xᵥ")
+        let xu = big_field(cur, "Xᵤ")?
+        let xv = big_field(cur, "Xᵥ")?
         let qx = Point { x: xu, y: xv, inf: false }
-        assert(Point.on_curve(s.curve, qx))
+        if !Point.on_curve(s.curve, qx) {
+            fail PakeError.OffCurve
+        }
         let u_pt = Point { x: s.curve.ux.clone(), y: s.curve.uy.clone(), inf: false }
         let v_pt = Point { x: s.curve.vx.clone(), y: s.curve.vy.clone(), inf: false }
         let g_pt = Point { x: s.curve.gx.clone(), y: s.curve.gy.clone(), inf: false }
@@ -210,10 +225,12 @@ pub fn PakeState.update(s: PakeState, peer_json: str) -> PakeState {
             z: z
         }
     }
-    let yu = big_field(cur, "Yᵤ")
-    let yv = big_field(cur, "Yᵥ")
+    let yu = big_field(cur, "Yᵤ")?
+    let yv = big_field(cur, "Yᵥ")?
     let qy = Point { x: yu, y: yv, inf: false }
-    assert(Point.on_curve(s.curve, qy))
+    if !Point.on_curve(s.curve, qy) {
+        fail PakeError.OffCurve
+    }
     let v_pt = Point { x: s.curve.vx.clone(), y: s.curve.vy.clone(), inf: false }
     let pw_big = Big.from_be(s.pw)
     let vpw = Point.scalar(s.curve, v_pt, pw_big)

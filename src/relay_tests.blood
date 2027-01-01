@@ -180,7 +180,9 @@ priv fn test_server_handshake(
     let .Some(a_bytes) = test_read_frame(fd) else { return false }
     let .Some(a_json) = test_utf8(a_bytes) else { return false }
     let st = PakeState.init("siec", [1, 2, 3], 1, [], [], false, .None)
-    let st2 = st.update(a_json)
+    let st2 = st.update(a_json) catch {
+        PakeError.Malformed | PakeError.Role | PakeError.OffCurve => return false,
+    }
     let b_pub = st2.public_bytes()
     Frame.write(fd, b_pub) catch {
         std.sys.IoError { .. } => return false,
@@ -232,6 +234,163 @@ priv fn test_server_handshake(
         std.sys.IoError { .. } => return false,
     }
     true
+}
+
+priv fn test_free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(listener) catch {
+        err => {
+            std.sys.Net.close_quiet(move listener)
+            fail err
+        },
+    }
+    std.sys.Net.close_quiet(move listener)
+    port
+}
+
+priv fn test_connect_retry(port: u16) -> i32 needs { std.sys.Net, std.sys.Clock } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    loop {
+        let got: Option<std.os.Fd> = try {
+            Option.Some(std.sys.Net.connect(addr, .None)?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        match got {
+            .Some(fd) => break std.os.into_raw(move fd),
+            .None => {},
+        }
+        std.time.sleep(std.time.Duration { ns: 5000000 })
+    }
+}
+
+priv fn test_close_eventpoll() -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Net } {
+    let entries = std.sys.Fs.list("/proc/self/fd") catch {
+        std.sys.IoError { .. } => return false,
+    }
+    for e in entries {
+        let target = std.sys.Fs.read_link("/proc/self/fd/${e.name}") ?? ""
+        if target.contains("eventpoll") {
+            let raw = (std.num.parse_u64(e.name) ?? 0).to_i32()
+            if raw > 2 {
+                let f = std.os.from_raw(raw)
+                std.sys.Net.close_quiet(move f)
+                return true
+            }
+        }
+    }
+    false
+}
+
+test "relay serve survives malformed pake frame" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
+        let port = test_free_port()?
+        scope {
+            let task = fork {
+                let served: bool = try {
+                    Relay.serve("127.0.0.1", port, [], "batt-pass-9521")?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                let _ = served
+            }
+            let bad_raw = test_connect_retry(port)
+            assert bad_raw >= 0
+            let bad = std.os.from_raw(bad_raw)
+            defer std.sys.Net.close_quiet(move bad)
+            let wrote: bool = try {
+                Frame.write(bad, "{\"v\":2,\"f\":{\"c\":\"ABCD\"}}")?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            let _ = wrote
+            let got = std.bytes.Bytes.with_capacity(64)
+            let n = std.sys.Net.recv(bad, mut got) catch {
+                std.sys.IoError { .. } => 999,
+            }
+            assert n == 0
+            assert got.len() == 0
+            let bad2_raw = test_connect_retry(port)
+            assert bad2_raw >= 0
+            let bad2 = std.os.from_raw(bad2_raw)
+            defer std.sys.Net.close_quiet(move bad2)
+            let payload = "{\"Role\":0,\"Xᵤ\":"
+            for i in 0..1024 {
+                payload.push("1")
+            }
+            payload.push(",\"Xᵥ\":2}")
+            let wrote2: bool = try {
+                Frame.write(bad2, payload)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            let _ = wrote2
+            let got2 = std.bytes.Bytes.with_capacity(64)
+            let n2 = std.sys.Net.recv(bad2, mut got2) catch {
+                std.sys.IoError { .. } => 999,
+            }
+            assert n2 == 0
+            assert got2.len() == 0
+            assert !task.is_finished()
+            let good_raw = test_connect_retry(port)
+            assert good_raw >= 0
+            let good = std.os.from_raw(good_raw)
+            defer std.sys.Net.close_quiet(move good)
+            let hand: Result<Vec<str>, RelayError> = try Relay.client_handshake(good, "batt-pass-9521", "smoke-room", "")
+            let hand_ok: bool = false
+            let fields: Vec<str> = []
+            match hand {
+                .Ok(g) => {
+                    hand_ok = true
+                    fields = g
+                },
+                .Err(_) => {},
+            }
+            assert hand_ok
+            assert fields.len() >= 2
+            assert fields[0] == "ok"
+            assert fields[1] == "127.0.0.1:0"
+            assert !task.is_finished()
+            assert test_close_eventpoll()
+            let served = task.join_ok()
+            let _ = served
+        }
+    }
+}
+
+priv fn test_server_bad_pake(raw: i32) -> bool needs { std.os.Libc, std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move fd)
+    let .Some(_) = test_read_frame(fd) else { return false }
+    Frame.write(fd, "{\"Role\":1,\"Yᵤ\":1}") catch {
+        std.sys.IoError { .. } => return false,
+    }
+    true
+}
+
+test "relay client handshake rejects malformed peer pake" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
+        let (client_fd, server_fd) = test_tcp_pair()?
+        defer std.sys.Net.close_quiet(move client_fd)
+        let server_raw = std.os.into_raw(move server_fd)
+        let rejected: bool = false
+        let server_ok: bool = false
+        scope {
+            let task = fork { test_server_bad_pake(server_raw) }
+            let got: Result<Vec<str>, RelayError> = try Relay.client_handshake(client_fd, "pass123", "room-42", "")
+            server_ok = task.join_ok()
+            match got {
+                .Ok(_) => {},
+                .Err(RelayError.Protocol) => { rejected = true },
+                .Err(RelayError.Io) | .Err(RelayError.Frame) | .Err(RelayError.BadPassword) | .Err(RelayError.RoomFull) | .Err(RelayError.Rejected) | .Err(RelayError.Crypto) => {},
+            }
+        }
+        assert server_ok
+        assert rejected
+    }
 }
 
 test "relay client handshake end to end" {

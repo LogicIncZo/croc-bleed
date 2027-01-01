@@ -131,10 +131,10 @@ test "vector relay-siec" {
         let a_pub = PakeState.public_bytes(a0)
         assert a_pub == expected_a
         let b0 = PakeState.init("siec", pw, 1, [], [], false, .Some(alpha_b))
-        let b1 = PakeState.update(b0, a_pub)
+        let b1 = PakeState.update(b0, a_pub)?
         let b_pub = PakeState.public_bytes(b1)
         assert b_pub == expected_b
-        let a1 = PakeState.update(a0, b_pub)
+        let a1 = PakeState.update(a0, b_pub)?
         assert hex_of(PakeState.session_key(a1)) == expected_key
         assert hex_of(PakeState.session_key(b1)) == expected_key
     }
@@ -155,11 +155,68 @@ test "vector peer-p384" {
         let a_pub = PakeState.public_bytes(a0)
         assert a_pub == expected_a
         let b0 = PakeState.init("p384", pw, 1, id_a, id_b, true, .Some(alpha_b))
-        let b1 = PakeState.update(b0, a_pub)
+        let b1 = PakeState.update(b0, a_pub)?
         let b_pub = PakeState.public_bytes(b1)
         assert b_pub == expected_b
-        let a1 = PakeState.update(a0, b_pub)
+        let a1 = PakeState.update(a0, b_pub)?
         assert hex_of(PakeState.session_key(a1)) == expected_key
         assert hex_of(PakeState.session_key(b1)) == expected_key
+    }
+}
+
+priv fn init_siec(role: u8) -> PakeState needs { std.sys.Random } {
+    PakeState.init("siec", [1, 2, 3], role, [], [], false, .Some(Big.from_u64(5)))
+}
+
+priv fn update_fails_with(role: u8, json: str, want: PakeError) -> bool needs { std.sys.Random } {
+    let got = try PakeState.update(init_siec(role), json)
+    match got {
+        .Err(err) => match err {
+            PakeError.Malformed => want is PakeError.Malformed,
+            PakeError.Role => want is PakeError.Role,
+            PakeError.OffCurve => want is PakeError.OffCurve,
+        },
+        .Ok(_) => false,
+    }
+}
+
+test "spake2 update rejects malformed peer json" {
+    provide { std.sys.Random.Fixed } {
+        assert update_fails_with(1, "{}", PakeError.Malformed)
+        assert update_fails_with(1, "", PakeError.Malformed)
+        assert update_fails_with(1, "{", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0}", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":1}", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":\"1\",\"Xᵥ\":2}", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":1.5,\"Xᵥ\":2}", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":-1,\"Xᵥ\":2}", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":null,\"Xᵥ\":2}", PakeError.Malformed)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":1,\"Xᵥ\":2}", PakeError.OffCurve)
+        assert update_fails_with(1, "{\"Role\":1,\"Xᵤ\":1,\"Xᵥ\":2}", PakeError.Role)
+        assert update_fails_with(1, "{\"Role\":true,\"Xᵤ\":1,\"Xᵥ\":2}", PakeError.Malformed)
+        let long = "{\"Role\":0,\"Xᵤ\":"
+        for i in 0..1030 {
+            long.push("1")
+        }
+        long.push(",\"Xᵥ\":2}")
+        assert update_fails_with(1, long, PakeError.Malformed)
+        let at_limit = "{\"Role\":0,\"Xᵤ\":"
+        for i in 0..1024 {
+            at_limit.push("9")
+        }
+        at_limit.push(",\"Xᵥ\":2}")
+        assert update_fails_with(1, at_limit, PakeError.OffCurve)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":28948022309329048855892746252183396360603931420023084536990047309120118726721,\"Xᵥ\":2}", PakeError.OffCurve)
+        let role_big = "{\"Role\":"
+        for i in 0..1024 {
+            role_big.push("1")
+        }
+        role_big.push(",\"Xᵤ\":1,\"Xᵥ\":2}")
+        assert update_fails_with(1, role_big, PakeError.Role)
+        assert update_fails_with(1, "{\"Role\":0,\"Xᵤ\":\"１２３\",\"Xᵥ\":2}", PakeError.Malformed)
+        assert update_fails_with(0, "{\"Role\":1}", PakeError.Malformed)
+        assert update_fails_with(0, "{\"Role\":1,\"Yᵤ\":\"x\",\"Yᵥ\":1}", PakeError.Malformed)
+        assert update_fails_with(0, "{\"Role\":1,\"Yᵤ\":1,\"Yᵥ\":2}", PakeError.OffCurve)
+        assert update_fails_with(0, "{\"Role\":0,\"Yᵤ\":1,\"Yᵥ\":2}", PakeError.Role)
     }
 }
