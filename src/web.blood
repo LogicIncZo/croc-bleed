@@ -1490,6 +1490,13 @@ priv fn drain_upstream_frames(mut c: WebConn) {
         if c.up_in.len() < 8 + len {
             return
         }
+        // The relay sends single-byte keepalive pings to a waiting peer. The SPA
+        // cannot decode them (they are not encrypted app messages) and its control
+        // reader dies on the first one — drop them here, like the official gateway.
+        if len == 1 && c.up_in.byte(8) == 1u8 {
+            c.up_in.consume(9)
+            continue
+        }
         push_ws_message(mut c, c.up_in.view_range(0, 8 + len))
         c.up_in.consume(8 + len)
     }

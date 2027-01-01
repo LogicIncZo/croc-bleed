@@ -23,11 +23,13 @@ subcommands `relay` / `send` / `receive` / `web`.
   (`/home/workspace/Services/croc-bleed/bin/croc-bleed`, its own `--pass`, not `pass123`).
   Run test instances on other ports (e.g. relay 9509 + data 9510–9513, web 9514) or launches
   die at bind with `TransferError.Io`.
-- Known issue (verified 2027-01-01): browser↔CLI transfers stall — the `/ws` bridge forwards
-  raw TCP reads as WS messages, but the official SPA expects one croc frame per WS message
-  (coalesced/split reads desync it). CLI↔CLI works through the relay in all combinations.
-  A GO-sender default direct-transport offer (local relay on 9015+) is also unusable via the
-  bridge allowlist; test with `--transport relay`.
+- Known issue (updated 2027-01-01): browser↔CLI file transfers stall after the PAKE/handshake
+  phase — the sender blocks reading the SPA's post-confirm messages. Fixed along the way:
+  frame-coherent WS forwarding, relay-keepalive pings are now stripped on the relay→browser
+  path (the SPA cannot decode them), and the relay no longer leaks rooms when a waiting peer
+  disconnects (ST_WAIT EOF detection in relay.blood — that edit is mixed with the parallel
+  task's uncommitted relay.blood work). GO senders: always test with `--transport relay`
+  (their local-relay direct offers are unreachable through the bridge allowlist).
 
 ## Layout
 - Sources live in `src/` (`src:` in `package.blood`; manifest stays at the root). Modules:
