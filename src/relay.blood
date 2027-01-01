@@ -21,6 +21,11 @@ const ST_CLOSE: u8 = 3
 
 const KEEPALIVE_NS: u64 = 1000000000
 
+// Bound per-connection pipe buffering so a slow peer applies backpressure to
+// the sender instead of accumulating the whole file in the relay's outbox.
+const OUTBOX_LIMIT: u64 = 2 * 1024 * 1024
+const OUTBOX_RESUME: u64 = 1024 * 1024
+
 @derive(Eq, Copy)
 priv enum Step {
     Moved { n: u64 },
@@ -154,6 +159,49 @@ priv fn apply_watch(mut poll: std.sys.Poller, fd: i32, state: u8, has_out: bool)
     } else {
         let _ = watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable))
     }
+}
+
+/// True when a piped peer's outbox is at the backpressure limit.
+priv fn outbox_pressured(mut s: Server, fd: i32) -> bool {
+    if !s.conns.contains(fd) {
+        return false
+    }
+    let held = take_conn(mut s, fd)
+    let .Some(c) = held else { return false }
+    let full: bool = c.outbox.len() >= OUTBOX_LIMIT
+    s.conns.insert(fd, move c)
+    full
+}
+
+/// Watch one end of a pipe. When paused (its peer's outbox is full), stop
+/// reading from it; keep a writable watch only if its own outbox needs flushing.
+priv fn apply_pipe_source_watch(mut poll: std.sys.Poller, fd: i32, out_len: u64, paused: bool) needs { std.sys.Poll } {
+    if paused {
+        if out_len > 0 {
+            let _ = watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Writable))
+        } else {
+            poll_unwatch(mut poll, fd)
+        }
+        return
+    }
+    if out_len > 0 {
+        let both = std.sys.Interest.of(.Readable).with(.Writable)
+        let _ = watch_token(mut poll, fd, fd.to_u64() + 1, both)
+    } else {
+        let _ = watch_token(mut poll, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable))
+    }
+}
+
+/// Resume reads on a pipe's source once the target's outbox has drained.
+priv fn resume_pipe_source(mut s: Server, mut poll: std.sys.Poller, source_fd: i32) needs { std.sys.Poll } {
+    if source_fd < 0 || !s.conns.contains(source_fd) {
+        return
+    }
+    let held = take_conn(mut s, source_fd)
+    let .Some(sc) = held else { return }
+    let out_len: u64 = sc.outbox.len()
+    apply_pipe_source_watch(mut poll, source_fd, out_len, false)
+    s.conns.insert(source_fd, move sc)
 }
 
 priv fn take_conn(mut s: Server, fd: i32) -> Option<Conn> {
@@ -504,6 +552,7 @@ priv fn on_event(
     }
     let held = take_conn(mut s, fd)
     let .Some(c) = held else { return }
+    let pipe_paused: bool = false
     if dead {
         // A peer may write its last frame and close in the same poll tick.
         // Drain any buffered bytes before tearing the connection down.
@@ -527,6 +576,9 @@ priv fn on_event(
             close_held(mut s, mut poll, fd, mut c)
             return
         }
+        if c.state == ST_PIPE && c.outbox.len() <= OUTBOX_RESUME {
+            resume_pipe_source(mut s, mut poll, c.peer_fd)
+        }
     }
     if readable && c.state == ST_HS {
         match fd_read_some(fd, mut c.inbuf, 16384) {
@@ -542,6 +594,23 @@ priv fn on_event(
             .Blocked => {},
         }
     } else if readable && c.state == ST_PIPE {
+        match fd_read_some(fd, mut c.inbuf, 16384) {
+            .Moved { n: _ } => {},
+            .Ended => {
+                close_held(mut s, mut poll, fd, mut c)
+                return
+            },
+            .Failed => {
+                close_held(mut s, mut poll, fd, mut c)
+                return
+            },
+            .Blocked => {},
+        }
+    } else if readable && c.state == ST_WAIT {
+        // A waiting peer must be watched for EOF, or a vanished client leaves
+        // its room registered forever and every later pair gets "room full".
+        // Peer bytes that arrive here are kept in inbuf: pairing pushes the
+        // backlog to the joiner.
         match fd_read_some(fd, mut c.inbuf, 16384) {
             .Moved { n: _ } => {},
             .Ended => {
@@ -579,6 +648,7 @@ priv fn on_event(
                 close_held(mut s, mut poll, fd, mut c)
                 return
             }
+            pipe_paused = outbox_pressured(mut s, peer)
         }
         if c.outbox.len() > 0 {
             if !flush_conn(fd, mut c) {
@@ -592,7 +662,11 @@ priv fn on_event(
             return
         }
     }
-    apply_watch(mut poll, fd, c.state, c.outbox.len() > 0)
+    if c.state == ST_PIPE && pipe_paused {
+        apply_pipe_source_watch(mut poll, fd, c.outbox.len(), true)
+    } else {
+        apply_watch(mut poll, fd, c.state, c.outbox.len() > 0)
+    }
     s.conns.insert(fd, move c)
 }
 
