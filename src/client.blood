@@ -93,10 +93,11 @@ priv struct ProbeMsg {
     @std.Json(rename: "Curve") curve: str = ""
 }
 
-/// Name of the single file accepted by one `recipientready` message.
+/// One file queued for sending (streamed from disk; never held in memory).
 priv struct PreparedFile {
-    blob: Vec<u8>,
+    path: str,
     name: str,
+    size: u64,
 }
 
 priv fn to_arr32(data: [u8]) -> [u8; 32] {
@@ -230,12 +231,6 @@ pub fn xxh64_digest(data: [u8]) -> Vec<u8> {
     out.into_vec()
 }
 
-/// Standard base64 of the big-endian 8-byte XXH64 digest.
-pub fn xxh64_base64(data: [u8]) -> str {
-    let d = xxh64_digest(data)
-    std.enc.base64_str(d, .Standard)
-}
-
 /// True when `data` hashes to the standard-base64 big-endian XXH64 in `expected_b64`.
 pub fn verify_xxh64(data: [u8], expected_b64: str) -> bool {
     let expected: Vec<u8> = std.enc.base64_decode_vec(expected_b64, .Standard) catch {
@@ -256,16 +251,67 @@ pub fn verify_xxh64(data: [u8], expected_b64: str) -> bool {
     true
 }
 
-/// Build the `FileInfo` for a named file value.
-pub fn make_file_info(name: str, data: [u8]) -> FileInfo {
-    FileInfo {
+/// Big-endian 8-byte XXH64 digest of a file, streamed in 64 KiB reads.
+pub fn xxh64_file_digest(path: str, size: u64) -> Option<Vec<u8>> needs { std.sys.Fs, std.os.Libc } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let h = std.hash.Xxh64.new(0)
+    let at: u64 = 0
+    while at < size {
+        let n: u64 = if at + 65536 < size { 65536 } else { size - at }
+        let chunk = std.sys.Fs.read_exact_at(fd, at, n) catch {
+            std.sys.IoError { .. } => return .None,
+        }
+        std.hash.Xxh64.update(mut h, chunk)
+        at += n
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_u64_be(std.hash.Xxh64.finish(h))
+    .Some(out.into_vec())
+}
+
+/// Standard base64 of the big-endian 8-byte XXH64 digest of a file.
+pub fn xxh64_file_base64(path: str, size: u64) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Some(d) = xxh64_file_digest(path, size) else { return .None }
+    .Some(std.enc.base64_str(d, .Standard))
+}
+
+/// True when the file at `path` (size bytes) hashes to the expected base64 XXH64.
+pub fn verify_xxh64_file(path: str, size: u64, expected_b64: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let expected: Vec<u8> = std.enc.base64_decode_vec(expected_b64, .Standard) catch {
+        std.Malformed { .. } => return false,
+    }
+    if expected.len() != 8 {
+        return false
+    }
+    let .Some(actual) = xxh64_file_digest(path, size) else { return false }
+    if actual.len() != 8 {
+        return false
+    }
+    for i in 0..8 {
+        if actual[i] != expected[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Build the `FileInfo` for a file on disk (hashed by streaming; never held in memory).
+pub fn make_file_info_file(name: str, path: str) -> Option<FileInfo> needs { std.sys.Fs, std.os.Libc } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let .Some(h) = xxh64_file_base64(path, st.len) else { return .None }
+    .Some(FileInfo {
         n: name.clone(),
         fr: "./",
-        h: xxh64_base64(data),
-        s: data.len(),
+        h: h,
+        s: st.len,
         md: 420,
         p: true,
-    }
+    })
 }
 
 /// Build the `SenderInfo` sent in the `fileinfo` message.
@@ -625,6 +671,7 @@ priv fn open_data_channels(
     ports: Vec<u16>,
     relay_pass: str,
     room: str,
+    base_index: u64,
 ) -> Vec<i32> needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random, std.tasks.Tasks } fails { TransferError } {
     let raws: Vec<i32> = Vec.with_capacity(ports.len())
     if ports.len() == 1 {
@@ -633,7 +680,7 @@ priv fn open_data_channels(
         let chan_room = std.text.with_capacity(room.len() + 8)
         chan_room.push(room)
         chan_room.push("-")
-        chan_room.push_u64(0)
+        chan_room.push_u64(base_index)
         let fd = connect_tcp(host, ports[0])?
         let parts = Relay.client_handshake(fd, relay_pass, chan_room, "") catch {
             RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
@@ -655,7 +702,7 @@ priv fn open_data_channels(
                 let chan_room = std.text.with_capacity(room.len() + 8)
                 chan_room.push(room)
                 chan_room.push("-")
-                chan_room.push_u64(i)
+                chan_room.push_u64(base_index + i)
                 let fd = connect_tcp(host, port)?
                 let parts = Relay.client_handshake(fd, relay_pass, chan_room, "") catch {
                     RelayError.Io | RelayError.Frame | RelayError.BadPassword | RelayError.RoomFull | RelayError.Rejected | RelayError.Protocol | RelayError.Crypto => {
@@ -856,17 +903,23 @@ priv fn base_name(path: str) -> Option<str> {
 priv fn send_file_chunks(
     raws: Vec<i32>,
     key: [u8; 32],
-    data: [u8],
-) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random } fails { TransferError } {
-    if raws.len() == 0 || data.len() == 0 {
+    path: str,
+    size: u64,
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs } fails { TransferError } {
+    if raws.len() == 0 || size == 0 {
         return
     }
-    let size = data.len()
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch {
+        std.sys.IoError { .. } => fail TransferError.File,
+    }
+    defer std.sys.Fs.close_quiet(move fd)
     let total_chunks = (size + 32767) / 32768
     for ci in 0..total_chunks {
         let offset = ci * 32768
-        let end: u64 = if offset + 32768 < size { offset + 32768 } else { size }
-        let chunk_data: [u8] = data[offset..end]
+        let n: u64 = if offset + 32768 < size { 32768 } else { size - offset }
+        let chunk_data = std.sys.Fs.read_exact_at(fd, offset, n) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
         let sealed = encode_chunk(key, offset, chunk_data, false) catch {
             err => fail map_chunk_error(err),
         }
@@ -896,11 +949,10 @@ pub fn send_files(
         let .Some(name) = base_name(path) else {
             fail TransferError.File
         }
-        let data = std.sys.Fs.read(path) catch {
-            std.sys.IoError { .. } => fail TransferError.File,
+        let .Some(info) = make_file_info_file(name, path) else {
+            fail TransferError.File
         }
-        let info = make_file_info(name, data)
-        blobs.push(PreparedFile { blob: data, name: name })
+        blobs.push(PreparedFile { path: path.clone(), name: name, size: info.s })
         infos.push(info)
     }
     let room = Room.from_code(code)
@@ -917,22 +969,6 @@ pub fn send_files(
     let peer_addr = parts[1].clone()
     let session = sender_handshake(ctl, passphrase, room)?
     let key = session.key
-    // Only join as many data rooms as the payload needs (one room holds up to
-    // 32768 bytes per chunk; small files need a single channel). Receivers
-    // tolerate unused rooms left waiting.
-    let total_size: u64 = blobs.fold(0, |acc, b| acc + b.blob.len())
-    let needed_chans: u64 = if total_size == 0 {
-        1
-    } else {
-        (total_size + 32767) / 32768
-    }
-    let nchan: u64 = if needed_chans < data_ports.len() { needed_chans } else { data_ports.len() }
-    let use_ports: Vec<u16> = Vec.with_capacity(nchan)
-    for i in 0..nchan {
-        use_ports.push(data_ports[i])
-    }
-    let data_raws = open_data_channels(host, use_ports, relay_pass, room)?
-    defer close_raws(data_raws)
     let ext = recv_msg_raw(ctl, .Some(key))?
     if ext.t == "error" {
         fail TransferError.Refused
@@ -944,6 +980,22 @@ pub fn send_files(
     let info = build_sender_info(move infos, true)
     let info_json = std.json.encode(info)
     send_msg_raw(ctl, .Some(key), Message { t: "fileinfo", b: std.bytes.of_str(info_json) })?
+    // Only join as many data rooms as the payload needs (one room holds up to
+    // 32768 bytes per chunk; small files need a single channel). Receivers
+    // tolerate unused rooms left waiting.
+    let total_size: u64 = blobs.fold(0, |acc, b| acc + b.size)
+    let needed_chans: u64 = if total_size == 0 {
+        1
+    } else {
+        (total_size + 32767) / 32768
+    }
+    let nchan: u64 = if needed_chans < data_ports.len() { needed_chans } else { data_ports.len() }
+    let use_ports: Vec<u16> = Vec.with_capacity(nchan)
+    for i in 0..nchan {
+        use_ports.push(data_ports[i])
+    }
+    let data_raws = open_data_channels(host, use_ports, relay_pass, room, 0)?
+    defer close_raws(data_raws)
     loop {
         let msg = recv_msg_raw(ctl, .Some(key))?
         if msg.t == "error" {
@@ -965,7 +1017,7 @@ pub fn send_files(
             fail TransferError.Protocol
         }
         std.sys.Stdio.eprintln("sending ${blobs[idx].name}")
-        send_file_chunks(data_raws, key, blobs[idx].blob)?
+        send_file_chunks(data_raws, key, blobs[idx].path, blobs[idx].size)?
         let close = recv_msg_raw(ctl, .Some(key))?
         if close.t == "error" {
             fail TransferError.Refused
@@ -993,16 +1045,16 @@ priv fn send_recipient_ready(
     send_msg_raw(ctl, .Some(key), Message { t: "recipientready", b: std.bytes.of_str(json) })?
 }
 
-priv fn receive_file_bytes(
+priv fn receive_file_to_fd(
     data_raws: Vec<i32>,
     key: [u8; 32],
     size: u64,
     compressed: bool,
-) -> Vec<u8> needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { TransferError } {
+    fd: std.os.Fd,
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { TransferError } {
     if size == 0 {
-        return Vec.new<u8>()
+        return
     }
-    let buf: Vec<u8> = Vec.zeroed_u8(size)
     let chunk_count = (size + 32767) / 32768
     let seen: Vec<bool> = Vec.filled<bool>(chunk_count, false)
     let poll = std.sys.Poll.open() catch {
@@ -1017,6 +1069,13 @@ priv fn receive_file_bytes(
     }
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
     let received: u64 = 0
+    // Batch in-order chunks into large contiguous writes (a pwrite per 32 KiB
+    // chunk is syscall-expensive); rare out-of-order chunks wait in `pending`.
+    let batching: bool = data_raws.len() > 1
+    let wbuf: Vec<u8> = Vec.with_capacity(262144 + 32768)
+    let wpos: u64 = 0
+    let next_ci: u64 = 0
+    let pending: Map<u64, Vec<u8>> = Map.new<u64, Vec<u8>>()
     while received < size {
         events.clear()
         let _ = std.sys.Poll.wait(mut poll, mut events, .None) catch {
@@ -1057,14 +1116,59 @@ priv fn receive_file_bytes(
                 fail TransferError.Protocol
             }
             seen[ci] = true
-            buf.copy_from_slice(offset, bytes.view_of(), 0, bytes.len())
             received += bytes.len()
             if received > size {
                 fail TransferError.Protocol
             }
+            if !batching {
+                pwrite_all(fd, bytes.view_of(), offset)?
+            } else if ci == next_ci {
+                wbuf.push_bytes(bytes.view_of())
+                next_ci += 1
+                while pending.len() > 0 {
+                    match pending.remove(next_ci) {
+                        .Some(b2) => {
+                            wbuf.push_bytes(b2.view_of())
+                            next_ci += 1
+                        },
+                        .None => break,
+                    }
+                }
+                if wbuf.len() >= 262144 {
+                    pwrite_all(fd, wbuf.view_of(), wpos)?
+                    wpos += wbuf.len()
+                    wbuf.clear()
+                }
+            } else {
+                if pending.len() > 512 {
+                    fail TransferError.Protocol
+                }
+                pending.insert(ci, bytes)
+            }
         }
     }
-    buf
+    if wbuf.len() > 0 {
+        pwrite_all(fd, wbuf.view_of(), wpos)?
+    }
+}
+
+priv fn pwrite_all(fd: std.os.Fd, bytes: [u8], offset: u64) -> () needs { std.os.Libc } fails { TransferError } {
+    let written: u64 = 0
+    while written < bytes.len() {
+        let w = std.os.Fd.pwrite(fd, bytes[written..bytes.len()], offset + written) catch {
+            std.os.Errno { .. } => fail TransferError.File,
+        }
+        if w == 0 {
+            fail TransferError.File
+        }
+        written += w
+    }
+}
+
+priv fn remove_tmp_quiet(path: str) needs { std.os.Libc, std.sys.Stdio } {
+    std.os.remove_all(path) catch {
+        std.os.Errno { .. } => std.sys.Stdio.eprintln("croc-bleed: could not remove temporary file"),
+    }
 }
 
 priv fn ensure_parent_dirs(path: str) -> () needs { std.sys.Fs } fails { TransferError } {
@@ -1119,6 +1223,12 @@ pub fn receive_files(
     let session = receiver_handshake(ctl, passphrase, room)?
     let key = session.key
     let init_message = session.initiator_message
+    // Open one data channel early so its handshake overlaps the externalip and
+    // fileinfo exchange; extra rooms for larger payloads open after fileinfo.
+    let first_ports: Vec<u16> = Vec.with_capacity(1)
+    first_ports.push(data_ports[0])
+    let data_raws = open_data_channels(host, first_ports, relay_pass, room, 0)?
+    defer close_raws(data_raws)
     send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: self_addr, b: init_message })?
     let ext = recv_msg_raw(ctl, .Some(key))?
     if ext.t == "error" {
@@ -1154,8 +1264,8 @@ pub fn receive_files(
         paths.push(safe)
     }
     let compressed = !info.no_compress
-    // Receiver learns the payload size from fileinfo; open only the data rooms
-    // it needs before requesting files (small transfers need one room).
+    // The first data room was opened early; open any extra rooms the payload
+    // needs now that its size is known.
     let total_recv: u64 = info.files_to_transfer.fold(0, |acc, fi| acc + fi.s)
     let needed_recv: u64 = if total_recv == 0 {
         1
@@ -1163,12 +1273,16 @@ pub fn receive_files(
         (total_recv + 32767) / 32768
     }
     let nchan_recv: u64 = if needed_recv < data_ports.len() { needed_recv } else { data_ports.len() }
-    let use_ports_recv: Vec<u16> = Vec.with_capacity(nchan_recv)
-    for i in 0..nchan_recv {
-        use_ports_recv.push(data_ports[i])
+    if nchan_recv > 1 {
+        let more_ports: Vec<u16> = Vec.with_capacity(nchan_recv - 1)
+        for i in 1..nchan_recv {
+            more_ports.push(data_ports[i])
+        }
+        let more_raws = open_data_channels(host, more_ports, relay_pass, room, 1)?
+        for i in 0..more_raws.len() {
+            data_raws.push(more_raws[i])
+        }
     }
-    let data_raws = open_data_channels(host, use_ports_recv, relay_pass, room)?
-    defer close_raws(data_raws)
     for i in 0..count {
         let fi = info.files_to_transfer[i]
         let path = paths[i]
@@ -1184,24 +1298,44 @@ pub fn receive_files(
             continue
         }
         send_recipient_ready(ctl, key, i)?
-        let buf = receive_file_bytes(data_raws, key, fi.s, compressed)?
+        ensure_parent_dirs(path)?
+        let tmp_path = path.concat(".croc-tmp")
+        let out_fd = std.sys.Fs.open(tmp_path, std.sys.OpenHow.Truncate) catch {
+            std.sys.IoError { .. } => fail TransferError.File,
+        }
+        let recv_res: Result<(), TransferError> = try {
+            receive_file_to_fd(data_raws, key, fi.s, compressed, out_fd)?
+        }
+        std.sys.Fs.close_quiet(move out_fd)
+        match recv_res {
+            .Ok(_) => {},
+            .Err(err) => {
+                remove_tmp_quiet(tmp_path)
+                fail err
+            },
+        }
         send_msg_raw(ctl, .Some(key), Message { t: "close-sender" })?
         let close = recv_msg_raw(ctl, .Some(key))?
         if close.t == "error" {
+            remove_tmp_quiet(tmp_path)
             fail TransferError.Refused
         }
         if close.t != "close-recipient" {
+            remove_tmp_quiet(tmp_path)
             fail TransferError.Protocol
         }
-        if !verify_xxh64(buf, fi.h) {
+        if !verify_xxh64_file(tmp_path, fi.s, fi.h) {
             send_msg_raw(ctl, .Some(key), Message { t: "error", m: "hash mismatch" }) catch {
                 err => std.sys.Stdio.eprintln("croc-bleed: failed to report error: $err"),
             }
+            remove_tmp_quiet(tmp_path)
             fail TransferError.Hash
         }
-        ensure_parent_dirs(path)?
-        std.sys.Fs.write_atomic(path, buf) catch {
-            std.sys.IoError { .. } => fail TransferError.File,
+        std.os.rename(tmp_path, path) catch {
+            std.os.Errno { .. } => {
+                remove_tmp_quiet(tmp_path)
+                fail TransferError.File
+            },
         }
     }
     send_msg_raw(ctl, .Some(key), Message { t: "finished" })?
