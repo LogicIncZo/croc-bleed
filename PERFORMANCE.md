@@ -41,10 +41,16 @@ sequentially, and single-threaded relay PAKE handling.
 `ec.blood`), parallel data-channel dials (`fork` + PoolTasks), relay handshake
 PAKE on the task pool, adaptive channel count (1 channel for small files,
 sequential fast path skipping the pool), early/speculative data channel open.
+Second pass: 4-bit wNAF scalar multiplication with batch-normalized odd-multiple
+tables and a joint double-scalar `Point.scalar_add2` (`wU + xG` / `wV + yG` with
+one doubling chain) in `ec.blood`/`spake2.blood`; receiver joins its first data
+room before the peer handshake; sender opens its data rooms before the handshake.
 
-**Verified:** 4 KiB transfer 218 ms -> 66 ms (official croc 66 ms in the same
-harness, parity); sender protocol wall ~36 ms; 32 MiB throughput 190-191 MB/s
-vs official 100 MB/s.
+**Verified:** 4 KiB transfer 218 ms -> 27-29 ms (official croc 35-45 ms on the
+official relay, 68-71 ms on the croc-bleed relay; 32 MiB throughput 224-270 MB/s
+vs official 96-156 MB/s). Note: a `subprocess.run(timeout=...)` +
+`stdout=DEVNULL` harness added a ~30 ms polling-wait artifact to both binaries
+(fixed in scripts/bench.py by using selector-based `communicate`).
 
 ### P3 — Whole-file buffering in sender and receiver (FIXED)
 
@@ -59,8 +65,8 @@ chunks) and streaming receive (chunks written to a temp file via `pwrite`;
 contiguous reorder buffer batches ~256 KiB writes; streaming hash re-read
 before atomic rename; temp cleaned on error).
 
-**Verified:** 128 MiB transfer sha256 match, 250-327 MB/s, sender RSS 15.7 MB,
-receiver RSS 14.5-17.7 MB, relay 8.9 MB (official croc: 50 MB/s, 84/62 MB).
+**Verified:** 128 MiB transfer sha256 match, 255-331 MB/s, sender RSS 17.8 MB,
+receiver RSS 14.6-15.7 MB, relay 9.8 MB (official croc: 50 MB/s, 84/62 MB).
 
 ### P4 — Throughput (RESOLVED)
 

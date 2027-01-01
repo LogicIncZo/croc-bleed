@@ -90,9 +90,7 @@ pub fn PakeState.init(
         let u_pt = Point { x: c.ux.clone(), y: c.uy.clone(), inf: false }
         let g_pt = Point { x: c.gx.clone(), y: c.gy.clone(), inf: false }
         let pw_big = Big.from_be(pw)
-        let upw = Point.scalar(c, u_pt, pw_big)
-        let ag = Point.scalar(c, g_pt, secret)
-        let x = Point.add(c, upw, ag)
+        let x = Point.scalar_add2(c, u_pt, pw_big, g_pt, secret)
         return PakeState {
             curve: c,
             role: role,
@@ -206,10 +204,8 @@ pub fn PakeState.update(s: PakeState, peer_json: str) -> PakeState fails { PakeE
         let v_pt = Point { x: s.curve.vx.clone(), y: s.curve.vy.clone(), inf: false }
         let g_pt = Point { x: s.curve.gx.clone(), y: s.curve.gy.clone(), inf: false }
         let pw_big = Big.from_be(s.pw)
-        let vpw = Point.scalar(s.curve, v_pt, pw_big)
+        let y = Point.scalar_add2(s.curve, v_pt, pw_big, g_pt, s.secret)
         let upw = Point.scalar(s.curve, u_pt, pw_big)
-        let ag = Point.scalar(s.curve, g_pt, s.secret)
-        let y = Point.add(s.curve, vpw, ag)
         let diff = Point.add(s.curve, qx, Point.neg(s.curve, upw))
         let z = Point.scalar(s.curve, diff, s.secret)
         return PakeState {

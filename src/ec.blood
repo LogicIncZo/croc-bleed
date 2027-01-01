@@ -206,6 +206,150 @@ priv fn jac_to_affine(mt: Mont, j: Jac) -> Point {
     Point { x: x, y: y, inf: false }
 }
 
+priv fn jac_from_mont_affine(mt: Mont, p: Point) -> Jac {
+    if p.inf {
+        return jac_inf()
+    }
+    Jac { x: p.x.clone(), y: p.y.clone(), z: mt.one.clone() }
+}
+
+/// Batch-normalize Jacobian points (Montgomery coordinates) to affine points
+/// still in the Montgomery domain, using one field inversion for the whole set.
+priv fn jac_batch_affine(mt: Mont, js: Vec<Jac>) -> Vec<Point> {
+    let n = js.len()
+    if n == 0 {
+        return Vec.new<Point>()
+    }
+    let pref: Vec<Big> = Vec.with_capacity(n)
+    let acc = mt.one.clone()
+    for i in 0..n {
+        acc = Mont.mul(mt, acc, js[i].z)
+        pref.push(acc.clone())
+    }
+    let cur_inv: Vec<Big> = Vec.with_capacity(n)
+    let inv_last = Big.mod_inv(Mont.from(mt, pref[n - 1]), mt.m)
+    let mut_inv = Mont.to(mt, inv_last)
+    for k in 0..n {
+        let i = n - 1 - k
+        let before = if i == 0 { mt.one } else { pref[i - 1] }
+        cur_inv.push(Mont.mul(mt, mut_inv, before))
+        mut_inv = Mont.mul(mt, mut_inv, js[i].z)
+    }
+    let out: Vec<Point> = Vec.with_capacity(n)
+    for i in 0..n {
+        let zinv = cur_inv[n - 1 - i].clone()
+        if Big.is_zero(js[i].z) {
+            out.push(point_at_infinity())
+        } else {
+            let zinv2 = Mont.mul(mt, zinv, zinv)
+            let zinv3 = Mont.mul(mt, zinv2, zinv)
+            let xm = Mont.mul(mt, js[i].x, zinv2)
+            let ym = Mont.mul(mt, js[i].y, zinv3)
+            out.push(Point { x: xm, y: ym, inf: false })
+        }
+    }
+    out
+}
+
+/// Table of odd multiples [1P, 3P, ..., 15P] as affine Montgomery points,
+/// built with 7 doublings + 7 mixed additions + one batch inversion.
+priv fn odd_multiples_table(mt: Mont, a: Big, base: Point) -> Vec<Point> {
+    let out: Vec<Point> = Vec.with_capacity(8)
+    out.push(base.clone())
+    let j1 = jac_from_mont_affine(mt, base)
+    let p2 = jac_double(mt, a, j1)
+    let p3 = jac_add_affine(mt, a, p2, base)
+    let p4 = jac_double(mt, a, p2)
+    let p5 = jac_add_affine(mt, a, p4, base)
+    let p6 = jac_double(mt, a, p3)
+    let p7 = jac_add_affine(mt, a, p6, base)
+    let p8 = jac_double(mt, a, p4)
+    let p9 = jac_add_affine(mt, a, p8, base)
+    let p10 = jac_double(mt, a, p5)
+    let p11 = jac_add_affine(mt, a, p10, base)
+    let p12 = jac_double(mt, a, p6)
+    let p13 = jac_add_affine(mt, a, p12, base)
+    let p14 = jac_double(mt, a, p7)
+    let p15 = jac_add_affine(mt, a, p14, base)
+    let odds: Vec<Jac> = Vec.with_capacity(7)
+    odds.push(p3)
+    odds.push(p5)
+    odds.push(p7)
+    odds.push(p9)
+    odds.push(p11)
+    odds.push(p13)
+    odds.push(p15)
+    let aff = jac_batch_affine(mt, odds)
+    for i in 0..aff.len() {
+        out.push(aff[i].clone())
+    }
+    out
+}
+
+/// 4-bit wNAF digits of a positive scalar. Each entry is the raw 5-bit window
+/// (0 = no add, odd value v < 16 = +v, v >= 16 = -(32 - v)).
+priv fn wnaf4(k: Big) -> Vec<u64> {
+    let digits: Vec<u64> = Vec.with_capacity(400)
+    let work: Vec<u64> = Vec.with_capacity(k.limbs.len() + 2)
+    for i in 0..k.limbs.len() {
+        work.push(k.limbs[i])
+    }
+    work.push(0)
+    work.push(0)
+    loop {
+        let any = false
+        for i in 0..work.len() {
+            if work[i] != 0 {
+                any = true
+            }
+        }
+        if !any {
+            break
+        }
+        if work[0] & 1 != 0 {
+            let low: u64 = work[0] & 31
+            digits.push(low)
+            if low < 16 {
+                work.items.set(0, work[0] - low)
+            } else {
+                let addv: u64 = 32 - low
+                let (s, c) = std.u64.add_carry(work[0], addv, 0)
+                work.items.set(0, s)
+                let carry: u64 = c
+                let ci: u64 = 1
+                while carry != 0 && ci < work.len() {
+                    let (s2, c2) = std.u64.add_carry(work[ci], carry, 0)
+                    work.items.set(ci, s2)
+                    carry = c2
+                    ci += 1
+                }
+            }
+        } else {
+            digits.push(0)
+        }
+        for i in 0..work.len() {
+            let cur = work[i]
+            let next_bit: u64 = if i + 1 < work.len() { (work[i + 1] & 1) << 63 } else { 0 }
+            work.items.set(i, (cur >> 1) | next_bit)
+        }
+    }
+    digits
+}
+
+priv fn jac_add_digit(mt: Mont, a: Big, res: Jac, table: Vec<Point>, raw: u64) -> Jac {
+    let neg = raw >= 16
+    let mag: u64 = if neg { 32 - raw } else { raw }
+    let idx: u64 = ((mag - 1) / 2)
+    let q = table[idx]
+    if neg {
+        let ny = Big.mod_sub(Big.zero(), q.y, mt.m)
+        let qn = Point { x: table[idx].x.clone(), y: ny, inf: false }
+        jac_add_affine(mt, a, res, qn)
+    } else {
+        jac_add_affine(mt, a, res, q)
+    }
+}
+
 pub fn Point.scalar(c: Curve, p: Point, k: Big) -> Point {
     if p.inf || Big.is_zero(k) {
         return point_at_infinity()
@@ -213,18 +357,56 @@ pub fn Point.scalar(c: Curve, p: Point, k: Big) -> Point {
     let mt = Mont.new(c.p)
     let a = Mont.to(mt, c.a)
     let pm = Point { x: Mont.to(mt, p.x), y: Mont.to(mt, p.y), inf: false }
-    let nl = k.limbs.len()
-    let top = k.limbs[nl - 1]
-    let bitlen = (nl - 1) * 64 + (64 - std.u64.leading_zeros(top))
+    let table = odd_multiples_table(mt, a, pm)
+    let digits = wnaf4(k)
     let res = jac_inf()
-    let idx = bitlen
+    let idx = digits.len()
     while idx > 0 {
         idx -= 1
         res = jac_double(mt, a, res)
-        let limb = k.limbs[idx / 64]
-        let bit = (limb >> (idx % 64)) & 1
-        if bit != 0 {
-            res = jac_add_affine(mt, a, res, pm)
+        let raw = digits[idx]
+        if raw != 0 {
+            res = jac_add_digit(mt, a, res, table, raw)
+        }
+    }
+    jac_to_affine(mt, res)
+}
+
+/// Compute k1*p1 + k2*p2 with one shared doubling chain (interleaved wNAF-4).
+pub fn Point.scalar_add2(c: Curve, p1: Point, k1: Big, p2: Point, k2: Big) -> Point {
+    if p1.inf || Big.is_zero(k1) {
+        return Point.scalar(c, p2, k2)
+    }
+    if p2.inf || Big.is_zero(k2) {
+        return Point.scalar(c, p1, k1)
+    }
+    let mt = Mont.new(c.p)
+    let a = Mont.to(mt, c.a)
+    let m1 = Point { x: Mont.to(mt, p1.x), y: Mont.to(mt, p1.y), inf: false }
+    let m2 = Point { x: Mont.to(mt, p2.x), y: Mont.to(mt, p2.y), inf: false }
+    let t1 = odd_multiples_table(mt, a, m1)
+    let t2 = odd_multiples_table(mt, a, m2)
+    let d1 = wnaf4(k1)
+    let d2 = wnaf4(k2)
+    let n1 = d1.len()
+    let n2 = d2.len()
+    let top: u64 = if n1 > n2 { n1 } else { n2 }
+    let res = jac_inf()
+    let idx = top
+    while idx > 0 {
+        idx -= 1
+        res = jac_double(mt, a, res)
+        if idx < n1 {
+            let raw = d1[idx]
+            if raw != 0 {
+                res = jac_add_digit(mt, a, res, t1, raw)
+            }
+        }
+        if idx < n2 {
+            let raw = d2[idx]
+            if raw != 0 {
+                res = jac_add_digit(mt, a, res, t2, raw)
+            }
         }
     }
     jac_to_affine(mt, res)

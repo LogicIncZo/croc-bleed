@@ -967,22 +967,11 @@ pub fn send_files(
         fail TransferError.Protocol
     }
     let peer_addr = parts[1].clone()
-    let session = sender_handshake(ctl, passphrase, room)?
-    let key = session.key
-    let ext = recv_msg_raw(ctl, .Some(key))?
-    if ext.t == "error" {
-        fail TransferError.Refused
-    }
-    if ext.t != "externalip" {
-        fail TransferError.Protocol
-    }
-    send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: peer_addr })?
-    let info = build_sender_info(move infos, true)
-    let info_json = std.json.encode(info)
-    send_msg_raw(ctl, .Some(key), Message { t: "fileinfo", b: std.bytes.of_str(info_json) })?
     // Only join as many data rooms as the payload needs (one room holds up to
     // 32768 bytes per chunk; small files need a single channel). Receivers
-    // tolerate unused rooms left waiting.
+    // tolerate unused rooms left waiting. Open them before the peer handshake
+    // so the relay-side PAKE overlaps the peer PAKE instead of adding to the
+    // critical path after fileinfo.
     let total_size: u64 = blobs.fold(0, |acc, b| acc + b.size)
     let needed_chans: u64 = if total_size == 0 {
         1
@@ -996,6 +985,19 @@ pub fn send_files(
     }
     let data_raws = open_data_channels(host, use_ports, relay_pass, room, 0)?
     defer close_raws(data_raws)
+    let session = sender_handshake(ctl, passphrase, room)?
+    let key = session.key
+    let ext = recv_msg_raw(ctl, .Some(key))?
+    if ext.t == "error" {
+        fail TransferError.Refused
+    }
+    if ext.t != "externalip" {
+        fail TransferError.Protocol
+    }
+    send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: peer_addr })?
+    let info = build_sender_info(move infos, true)
+    let info_json = std.json.encode(info)
+    send_msg_raw(ctl, .Some(key), Message { t: "fileinfo", b: std.bytes.of_str(info_json) })?
     loop {
         let msg = recv_msg_raw(ctl, .Some(key))?
         if msg.t == "error" {
@@ -1220,15 +1222,15 @@ pub fn receive_files(
     }
     let self_addr = parts[1].clone()
     frame_write_raw(ctl, b"handshake")?
-    let session = receiver_handshake(ctl, passphrase, room)?
-    let key = session.key
-    let init_message = session.initiator_message
-    // Open one data channel early so its handshake overlaps the externalip and
-    // fileinfo exchange; extra rooms for larger payloads open after fileinfo.
+    // Join the first data room before the peer handshake: the receiver waits
+    // for the sender here anyway, so the relay-side channel PAKE is free.
     let first_ports: Vec<u16> = Vec.with_capacity(1)
     first_ports.push(data_ports[0])
     let data_raws = open_data_channels(host, first_ports, relay_pass, room, 0)?
     defer close_raws(data_raws)
+    let session = receiver_handshake(ctl, passphrase, room)?
+    let key = session.key
+    let init_message = session.initiator_message
     send_msg_raw(ctl, .Some(key), Message { t: "externalip", m: self_addr, b: init_message })?
     let ext = recv_msg_raw(ctl, .Some(key))?
     if ext.t == "error" {

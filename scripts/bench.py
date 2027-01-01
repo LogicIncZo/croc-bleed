@@ -56,24 +56,28 @@ def transfer(bleed, croc, client, relay_addr, f, timeout=60):
     outdir.mkdir(parents=True, exist_ok=True)
     recv = subprocess.Popen(receiver_cmd(bleed, croc, client, relay_addr, code),
                             cwd=str(outdir), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     time.sleep(0.35)
-    t0 = time.time()
+    t0 = time.perf_counter()
+    # capture_output keeps subprocess.run on its selector-based path; with
+    # stdout/stderr=DEVNULL and a timeout, CPython polls waitpid with sleeps up
+    # to 50 ms and inflates every small transfer by ~30 ms.
     try:
         snd = subprocess.run(sender_cmd(bleed, croc, client, relay_addr, code, f),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, timeout=timeout)
+                             stdin=subprocess.DEVNULL, capture_output=True,
+                             timeout=timeout)
     except subprocess.TimeoutExpired:
         recv.kill()
         shutil.rmtree(outdir, ignore_errors=True)
         return None, False
     try:
-        recv.wait(timeout=timeout)
+        recv.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         recv.kill()
+        recv.communicate()
         shutil.rmtree(outdir, ignore_errors=True)
         return None, False
-    dt = time.time() - t0
+    dt = time.perf_counter() - t0
     got = outdir / f.name
     ok = (snd.returncode == 0 and recv.returncode == 0 and got.exists()
           and got.stat().st_size == f.stat().st_size)

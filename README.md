@@ -119,10 +119,21 @@ EC arithmetic, parallel/adaptive data channels, streaming I/O):
 
 | relay | clients (both ends) | 32 MiB throughput (avg) | 4 KiB transfer |
 |-------|---------------------|-------------------------|----------------|
-| croc-bleed | croc-bleed | **190 MB/s** | 66 ms |
-| croc-bleed | official croc | 190 MB/s | 117 ms |
-| official croc | croc-bleed | **191 MB/s** | 66 ms |
-| official croc | official croc | 100 MB/s | 66 ms |
+| croc-bleed | croc-bleed | **224–242 MB/s** | **27–28 ms** |
+| croc-bleed | official croc | 116–216 MB/s | 68–71 ms |
+| official croc | croc-bleed | **182–270 MB/s** | **29 ms** |
+| official croc | official croc | 96–156 MB/s | 35–45 ms |
+
+The 4 KiB path was made faster by 4-bit wNAF scalar multiplication with a joint
+double-scalar (`wU + xG`) in `src/ec.blood`, by joining the receiver's first data room
+before the peer handshake (hidden behind the wait), and by opening the sender's data rooms
+before the handshake. On the same relay croc-bleed is ~25–35 % faster than official croc
+(27–29 ms vs 35–45 ms); through the croc-bleed relay official croc measures 68–71 ms.
+
+Timing note: subprocess timers using `subprocess.run(timeout=...)` or `Popen.wait(timeout=)`
+with `stdout=DEVNULL` wait via CPython's polled-wait backoff (up to 50 ms sleep) and inflate
+small-transfer times by ~30 ms for both binaries; `scripts/bench.py` uses selector-based
+`communicate` and reports the real times above.
 
 ### 128 MiB transfer & peak RSS (`VmHWM`)
 
@@ -130,7 +141,7 @@ Localhost 128 MiB random file, both directions byte-exact:
 
 | stack (relay / clients) | time | throughput | sender RSS | receiver RSS | relay RSS |
 |---|---|---|---|---|---|
-| croc-bleed / croc-bleed (streaming) | 0.39–0.51 s | **250–327 MB/s** | **15.7 MB** | **14.5–17.7 MB** | **8.9 MB** |
+| croc-bleed / croc-bleed (streaming) | 0.39–0.50 s | **255–331 MB/s** | **17.8 MB** | **14.6–15.7 MB** | **9.8 MB** |
 | official / official | 2.5 s | 50 MB/s | 84 MB | 62 MB | 47 MB |
 
 Remote hypervm.sh VM relay through an SSH tunnel (~3 MB/s tunnel ceiling), 128 MiB
