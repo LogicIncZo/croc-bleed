@@ -84,6 +84,7 @@ priv struct WebConn {
     inbuf: std.bytes.Bytes,
     outbox: std.bytes.Bytes,
     up_out: std.bytes.Bytes,
+    up_in: std.bytes.Bytes,
     upstream_fd: i32,
     next_ping: u64,
     ping_counter: u64,
@@ -96,6 +97,7 @@ priv fn WebConn.new() -> WebConn {
         inbuf: std.bytes.Bytes.with_capacity(4096),
         outbox: std.bytes.Bytes.with_capacity(4096),
         up_out: std.bytes.Bytes.with_capacity(4096),
+        up_in: std.bytes.Bytes.with_capacity(16384),
         upstream_fd: -1,
         next_ping: 0,
         ping_counter: 0,
@@ -1470,6 +1472,47 @@ priv fn on_client_event(
     }
 }
 
+/// Emit buffered upstream bytes as WS messages, one per complete croc frame.
+/// Frames larger than 64 KiB ride as fragmented WS messages; browsers
+/// reassemble fragments transparently.
+priv fn drain_upstream_frames(mut c: WebConn) {
+    loop {
+        if c.up_in.len() < 8 {
+            return
+        }
+        if c.up_in.byte(0) != 99u8 || c.up_in.byte(1) != 114u8 || c.up_in.byte(2) != 111u8 || c.up_in.byte(3) != 99u8 {
+            // Not croc framing: forward the whole buffer raw as a defensive fallback.
+            push_ws_message(mut c, c.up_in.view_of())
+            c.up_in.clear()
+            return
+        }
+        let len: u64 = std.bytes.load_u32_le(c.up_in.view_range(0, 8), 4).to_u64()
+        if c.up_in.len() < 8 + len {
+            return
+        }
+        push_ws_message(mut c, c.up_in.view_range(0, 8 + len))
+        c.up_in.consume(8 + len)
+    }
+}
+
+/// Push bytes as one WS binary message, fragmenting at 64 KiB payload boundaries.
+priv fn push_ws_message(mut c: WebConn, bytes: [u8]) {
+    let total: u64 = bytes.len()
+    if total <= 65536 {
+        let frame = Web.ws_encode(2u8, bytes, true)
+        c.outbox.push_bytes(frame)
+        return
+    }
+    let at: u64 = 0
+    c.outbox.push_bytes(Web.ws_encode(2u8, bytes[0..65536], false))
+    at = 65536
+    while at < total {
+        let end: u64 = if at + 65536 < total { at + 65536 } else { total }
+        c.outbox.push_bytes(Web.ws_encode(0u8, bytes[at..end], end == total))
+        at = end
+    }
+}
+
 priv fn on_upstream_event(
     mut s: WebServer,
     mut poll: std.sys.Poller,
@@ -1508,10 +1551,11 @@ priv fn on_upstream_event(
             tmp.clear()
             match web_fd_read_some(up_fd, mut tmp, 65536) {
                 .Moved { n: _ } => {
-                    if tmp.len() > 0 {
-                        let frame = Web.ws_encode(2u8, tmp.view_of(), true)
-                        c.outbox.push_bytes(frame)
-                    }
+                    // Frame-coherent forwarding: the SPA expects exactly one croc
+                    // frame per WS message, but TCP reads can split or coalesce
+                    // frames. Reassemble in up_in and emit one message per frame.
+                    c.up_in.push_bytes(tmp.view_of())
+                    drain_upstream_frames(mut c)
                 },
                 .Blocked => break,
                 .Ended => {
