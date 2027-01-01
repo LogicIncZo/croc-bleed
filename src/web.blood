@@ -838,12 +838,12 @@ priv fn web_step_of(err: std.sys.IoError) -> WebStep {
     }
 }
 
-priv fn web_close_fd(raw: i32) needs { std.sys.Net } {
+priv fn web_close_fd(raw: i32) needs { std.os.Libc, std.sys.Net } {
     let f = std.os.from_raw(raw)
     std.sys.Net.close_quiet(move f)
 }
 
-priv fn web_fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> WebStep needs { std.sys.Net } {
+priv fn web_fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> WebStep needs { std.os.Libc, std.sys.Net } {
     let f = std.os.from_raw(raw)
     let got: WebStep = try {
         let n = std.sys.Net.recv_upto(f, mut into, max)?
@@ -859,7 +859,7 @@ priv fn web_fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> WebSt
     got
 }
 
-priv fn web_fd_write_some(raw: i32, tx: std.bytes.Bytes, from: u64) -> WebStep needs { std.sys.Net } {
+priv fn web_fd_write_some(raw: i32, tx: std.bytes.Bytes, from: u64) -> WebStep needs { std.os.Libc, std.sys.Net } {
     let f = std.os.from_raw(raw)
     let put: WebStep = try {
         .Moved { n: std.sys.Net.send_from(f, tx, from)? }
@@ -870,7 +870,7 @@ priv fn web_fd_write_some(raw: i32, tx: std.bytes.Bytes, from: u64) -> WebStep n
     put
 }
 
-priv fn flush_bytes(fd: i32, mut buf: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+priv fn flush_bytes(fd: i32, mut buf: std.bytes.Bytes) -> bool needs { std.os.Libc, std.sys.Net } {
     if buf.len() == 0 {
         return true
     }
@@ -1125,7 +1125,7 @@ priv fn close_payload(code: u16) -> Vec<u8> {
     b.into_vec()
 }
 
-priv fn drop_upstream(mut s: WebServer, mut poll: std.sys.Poller, up: i32) needs { std.sys.Net, std.sys.Poll } {
+priv fn drop_upstream(mut s: WebServer, mut poll: std.sys.Poller, up: i32) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if up >= 0 {
         let _ = s.upstream_owner.remove(up)
         web_poll_unwatch(mut poll, up)
@@ -1133,7 +1133,7 @@ priv fn drop_upstream(mut s: WebServer, mut poll: std.sys.Poller, up: i32) needs
     }
 }
 
-priv fn start_close(mut s: WebServer, mut poll: std.sys.Poller, mut c: WebConn, code: u16) needs { std.sys.Net, std.sys.Poll } {
+priv fn start_close(mut s: WebServer, mut poll: std.sys.Poller, mut c: WebConn, code: u16) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if c.state != ST_CLOSING {
         if c.state == ST_WS {
             let payload = close_payload(code)
@@ -1149,7 +1149,7 @@ priv fn start_close(mut s: WebServer, mut poll: std.sys.Poller, mut c: WebConn, 
     }
 }
 
-priv fn finalize_client(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.sys.Net, std.sys.Poll } {
+priv fn finalize_client(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if c.upstream_fd >= 0 {
         drop_upstream(mut s, mut poll, c.upstream_fd)
         c.upstream_fd = -1
@@ -1165,7 +1165,7 @@ priv fn handle_ws_request(
     mut c: WebConn,
     req: HttpRequest,
     opts: WebOptions,
-) needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } {
     let params = Web.parse_query(req.query)
     let target_opt = Web.resolve_ws_target(opts, params)
     let .Some(target) = target_opt else {
@@ -1256,7 +1256,7 @@ priv fn route_request(
     fd: i32,
     mut c: WebConn,
     req: HttpRequest,
-) needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
     let opts = s.opts.clone()
     if req.path == "/healthz" {
         if req.method != "GET" && req.method != "HEAD" {
@@ -1297,7 +1297,7 @@ priv fn route_request(
 // WebSocket bridge
 // ---------------------------------------------------------------------------
 
-priv fn handle_ws_frames(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.sys.Net, std.sys.Poll } {
+priv fn handle_ws_frames(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     let count: u64 = 0
     while c.state == ST_WS && count < 256 {
         count += 1
@@ -1357,7 +1357,7 @@ priv fn handle_ws_frames(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mu
     }
 }
 
-priv fn process_client_input(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+priv fn process_client_input(mut s: WebServer, mut poll: std.sys.Poller, fd: i32, mut c: WebConn) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
     if c.state == ST_HTTP {
         let end_opt = find_header_end(c.inbuf)
         let .Some(end) = end_opt else {
@@ -1396,7 +1396,7 @@ priv fn finish_client_io(
     mut poll: std.sys.Poller,
     owner_fd: i32,
     mut c: WebConn,
-) -> bool needs { std.sys.Net, std.sys.Poll } {
+) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if c.outbox.len() > 0 {
         if !flush_bytes(owner_fd, mut c.outbox) {
             finalize_client(mut s, mut poll, owner_fd, mut c)
@@ -1421,7 +1421,7 @@ priv fn on_client_event(
     readable: bool,
     writable: bool,
     dead: bool,
-) needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
     if !s.sessions.contains(fd) {
         return
     }
@@ -1478,7 +1478,7 @@ priv fn on_upstream_event(
     readable: bool,
     writable: bool,
     dead: bool,
-) needs { std.sys.Net, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if !s.sessions.contains(owner_fd) || !s.upstream_owner.contains(up_fd) {
         let _ = s.upstream_owner.remove(up_fd)
         web_poll_unwatch(mut poll, up_fd)
@@ -1537,7 +1537,7 @@ priv fn on_upstream_event(
     }
 }
 
-priv fn tick_pings(mut s: WebServer, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll } {
+priv fn tick_pings(mut s: WebServer, mut poll: std.sys.Poller, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     let fds: Vec<i32> = Vec.new()
     for fd in s.sessions.keys_view() {
         fds.push(fd)
@@ -1569,7 +1569,7 @@ priv fn tick_pings(mut s: WebServer, mut poll: std.sys.Poller, now: u64) needs {
     }
 }
 
-priv fn web_accept_all(mut s: WebServer, mut poll: std.sys.Poller, listener: i32) needs { std.sys.Net, std.sys.Poll } {
+priv fn web_accept_all(mut s: WebServer, mut poll: std.sys.Poller, listener: i32) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     loop {
         let l = std.os.from_raw(listener)
         let next: Option<std.os.Fd> = try {
@@ -1594,7 +1594,7 @@ priv fn web_accept_all(mut s: WebServer, mut poll: std.sys.Poller, listener: i32
 }
 
 /// Serve the croc-web compatible site, `/config.js`, `/healthz` and `/ws` bridge.
-pub fn Web.serve(opts: WebOptions) -> () needs { std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+pub fn Web.serve(opts: WebOptions) -> () needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let bind_opt = resolve_host_opt(opts.bind_host, opts.bind_port)
     let .Some(bind_addr) = bind_opt else {
         fail std.sys.io(std.sys.IoKind.Invalid, opts.bind_host)

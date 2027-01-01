@@ -174,7 +174,7 @@ priv fn test_server_handshake(
     password: str,
     room: str,
     banner: str,
-) -> bool needs { std.sys.Net, std.sys.Random } {
+) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Random } {
     let fd = std.os.from_raw(raw)
     defer std.sys.Net.close_quiet(move fd)
     let .Some(a_bytes) = test_read_frame(fd) else { return false }
@@ -235,7 +235,7 @@ priv fn test_server_handshake(
 }
 
 test "relay client handshake end to end" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
         let (client_fd, server_fd) = test_tcp_pair()?
         defer std.sys.Net.close_quiet(move client_fd)
         let server_raw = std.os.into_raw(move server_fd)
@@ -258,7 +258,7 @@ test "relay client handshake end to end" {
 }
 
 test "relay client handshake rejects bad password" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
         let (client_fd, server_fd) = test_tcp_pair()?
         defer std.sys.Net.close_quiet(move client_fd)
         let server_raw = std.os.into_raw(move server_fd)

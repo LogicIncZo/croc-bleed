@@ -87,12 +87,12 @@ priv fn step_of(err: std.sys.IoError) -> Step {
     }
 }
 
-priv fn close_fd(raw: i32) needs { std.sys.Net } {
+priv fn close_fd(raw: i32) needs { std.os.Libc, std.sys.Net } {
     let f = std.os.from_raw(raw)
     std.sys.Net.close_quiet(move f)
 }
 
-priv fn fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> Step needs { std.sys.Net } {
+priv fn fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> Step needs { std.os.Libc, std.sys.Net } {
     let f = std.os.from_raw(raw)
     let got: Step = try {
         let n = std.sys.Net.recv_upto(f, mut into, max)?
@@ -104,7 +104,7 @@ priv fn fd_read_some(raw: i32, mut into: std.bytes.Bytes, max: u64) -> Step need
     got
 }
 
-priv fn fd_write_some(raw: i32, tx: std.bytes.Bytes, from: u64) -> Step needs { std.sys.Net } {
+priv fn fd_write_some(raw: i32, tx: std.bytes.Bytes, from: u64) -> Step needs { std.os.Libc, std.sys.Net } {
     let f = std.os.from_raw(raw)
     let put: Step = try {
         .Moved { n: std.sys.Net.send_from(f, tx, from)? }
@@ -216,7 +216,7 @@ priv fn fail_conn(mut c: Conn) {
     c.outbox.clear()
 }
 
-priv fn flush_conn(fd: i32, mut c: Conn) -> bool needs { std.sys.Net } {
+priv fn flush_conn(fd: i32, mut c: Conn) -> bool needs { std.os.Libc, std.sys.Net } {
     if c.outbox.len() == 0 {
         return true
     }
@@ -278,7 +278,7 @@ priv fn close_held(
     mut poll: std.sys.Poller,
     fd: i32,
     mut c: Conn,
-) needs { std.sys.Net, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     let peer = c.peer_fd
     leave_room(mut s, fd, c.room)
     if c.room.len() > 0 {
@@ -304,7 +304,7 @@ priv fn deliver_to_peer(
     mut poll: std.sys.Poller,
     peer_fd: i32,
     bytes: [u8],
-) -> bool needs { std.sys.Net, std.sys.Poll } {
+) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     if peer_fd < 0 {
         return false
     }
@@ -332,7 +332,7 @@ priv fn handle_payload(
     fd: i32,
     mut c: Conn,
     payload: Vec<u8>,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     if c.stage == 0 {
         if payload.len() == 4 && payload[0] == 112u8 && payload[1] == 105u8 && payload[2] == 110u8 && payload[3] == 103u8 {
             queue_frame(mut c, b"pong")
@@ -474,7 +474,7 @@ priv fn process_frames(
     mut poll: std.sys.Poller,
     fd: i32,
     mut c: Conn,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     loop {
         if c.state != ST_HS {
             break
@@ -498,7 +498,7 @@ priv fn on_event(
     readable: bool,
     writable: bool,
     dead: bool,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     if !s.conns.contains(fd) {
         return
     }
@@ -600,7 +600,7 @@ priv fn accept_all(
     mut s: Server,
     mut poll: std.sys.Poller,
     listener: i32,
-) needs { std.sys.Net, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     loop {
         let l = std.os.from_raw(listener)
         let next: Option<std.os.Fd> = try {
@@ -628,7 +628,7 @@ priv fn tick(
     mut s: Server,
     mut poll: std.sys.Poller,
     now: u64,
-) needs { std.sys.Net, std.sys.Poll } {
+) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     let fds: Vec<i32> = Vec.new()
     for fd in s.conns.keys_view() {
         fds.push(fd)
@@ -686,7 +686,7 @@ pub fn Relay.serve(
     control_port: u16,
     data_ports: Vec<u16>,
     password: str,
-) -> () needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let mut_banner: str = std.text.with_capacity(64)
     for i in 0..data_ports.len() {
         if i > 0 {

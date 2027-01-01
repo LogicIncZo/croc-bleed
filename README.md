@@ -10,13 +10,16 @@ CI/CD: `.github/workflows/ci.yml` runs `blood check`, `blood test`, `blood lint`
 
 Written entirely in [Blood](https://github.com/anomalyco/blood) (0.0.28): no Go, WASM,
 or C crypto dependency. All crypto is from `std.crypto` / `std.hash`, except SPAKE2
-elliptic-curve arithmetic implemented in `bigint.blood` + `ec.blood` + `spake2.blood`.
+elliptic-curve arithmetic implemented in `src/bigint.blood` + `src/ec.blood` + `src/spake2.blood`.
 
 > Blood's crypto is early pre-alpha and unaudited; do not use this for production transfers.
 >
 > **Post-quantum key exchange (PQC) is not supported yet.** croc-bleed implements classical
 > SPAKE2 v2 only — no `pqpake` / ML-KEM, no `pake-pq-v3`. Official peers using `--pake auto`
 > downgrade to SPAKE2; peers forced to `--pake pq` cannot interoperate.
+>
+> croc-bleed follows the [OpenFlaw manifesto](https://logicinczo.github.io/OpenFlaw/):
+> don't hide your flaws — ship anyway. The full list lives in [Limitations](#limitations).
 
 ## What works
 

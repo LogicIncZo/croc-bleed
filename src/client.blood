@@ -534,7 +534,7 @@ priv fn frame_write_raw(fd: std.os.Fd, payload: [u8]) -> () needs { std.sys.Net 
     }
 }
 
-priv fn write_data_frame(raw: i32, payload: [u8]) -> () needs { std.sys.Net } fails { TransferError } {
+priv fn write_data_frame(raw: i32, payload: [u8]) -> () needs { std.os.Libc, std.sys.Net } fails { TransferError } {
     let fd = std.os.from_raw(raw)
     let res: Result<(), std.sys.IoError> = try Frame.write(fd, payload)
     let _ = std.os.into_raw(move fd)
@@ -544,7 +544,7 @@ priv fn write_data_frame(raw: i32, payload: [u8]) -> () needs { std.sys.Net } fa
     }
 }
 
-priv fn read_data_frame(raw: i32) -> Vec<u8> needs { std.sys.Net } fails { TransferError } {
+priv fn read_data_frame(raw: i32) -> Vec<u8> needs { std.os.Libc, std.sys.Net } fails { TransferError } {
     let fd = std.os.from_raw(raw)
     let buf = std.bytes.Bytes.new()
     let res: Result<Vec<u8>, FrameError> = try Frame.read(fd, mut buf)
@@ -555,7 +555,7 @@ priv fn read_data_frame(raw: i32) -> Vec<u8> needs { std.sys.Net } fails { Trans
     }
 }
 
-priv fn close_raws(raws: Vec<i32>) needs { std.sys.Net } {
+priv fn close_raws(raws: Vec<i32>) needs { std.os.Libc, std.sys.Net } {
     for i in 0..raws.len() {
         let fd = std.os.from_raw(raws[i])
         std.sys.Net.close_quiet(move fd)
@@ -625,7 +625,7 @@ priv fn open_data_channels(
     ports: Vec<u16>,
     relay_pass: str,
     room: str,
-) -> Vec<i32> needs { std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
+) -> Vec<i32> needs { std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random } fails { TransferError } {
     let raws: Vec<i32> = Vec.with_capacity(ports.len())
     for i in 0..ports.len() {
         let port = ports[i]
@@ -817,7 +817,7 @@ priv fn send_file_chunks(
     raws: Vec<i32>,
     key: [u8; 32],
     data: [u8],
-) -> () needs { std.sys.Net, std.sys.Random } fails { TransferError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random } fails { TransferError } {
     if raws.len() == 0 || data.len() == 0 {
         return
     }
@@ -841,7 +841,7 @@ pub fn send_files(
     relay_pass: str,
     code: str,
     paths: Vec<str>,
-) -> () needs { std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio } fails { TransferError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio } fails { TransferError } {
     if paths.len() == 0 {
         fail TransferError.Usage
     }
@@ -944,7 +944,7 @@ priv fn receive_file_bytes(
     key: [u8; 32],
     size: u64,
     compressed: bool,
-) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } fails { TransferError } {
+) -> Vec<u8> needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { TransferError } {
     if size == 0 {
         return Vec.new<u8>()
     }
@@ -1044,7 +1044,7 @@ pub fn receive_files(
     relay_addr: str,
     relay_pass: str,
     code: str,
-) -> () needs { std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.sys.Poll } fails { TransferError } {
+) -> () needs { std.os.Libc, std.sys.Net, std.sys.Random, std.sys.Fs, std.sys.Dns, std.sys.Stdio, std.sys.Poll } fails { TransferError } {
     let .Some(hp) = split_host_port(relay_addr) else {
         fail TransferError.Usage
     }
