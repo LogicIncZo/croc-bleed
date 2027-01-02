@@ -1,5 +1,10 @@
 # croc-bleed
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/LogicIncZo/croc-bleed/actions/workflows/ci.yml/badge.svg)](https://github.com/LogicIncZo/croc-bleed/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LogicIncZo/croc-bleed)](https://github.com/LogicIncZo/croc-bleed/releases)
+[![Blood 0.0.30](https://img.shields.io/badge/Blood-0.0.30-blue)](https://github.com/anomalyco/blood)
+
 A clean-room Blood implementation of the `croc` v11.7.5 wire protocol — the end-to-end
 encrypted file transfer tool behind [getcroc.com](https://getcroc.com/).
 
@@ -282,3 +287,7 @@ probe; they work fine against a directly reachable relay.
   Official peers forced to `--pake pq` or `--confirm` cannot interoperate.
 - Relay peer address is reported as `127.0.0.1:0` (Blood's `std.sys.Net` has no remote-peer API).
 - Files are streamed from/to disk in 32 KiB chunks (sender/receiver peak RSS ~15–18 MB for a 128 MiB transfer); `--relay` parses `host:port`, not bracketed IPv6.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
