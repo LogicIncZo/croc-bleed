@@ -282,3 +282,7 @@ probe; they work fine against a directly reachable relay.
   Official peers forced to `--pake pq` or `--confirm` cannot interoperate.
 - Relay peer address is reported as `127.0.0.1:0` (Blood's `std.sys.Net` has no remote-peer API).
 - Files are streamed from/to disk in 32 KiB chunks (sender/receiver peak RSS ~15–18 MB for a 128 MiB transfer); `--relay` parses `host:port`, not bracketed IPv6.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
