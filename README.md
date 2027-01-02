@@ -1,5 +1,10 @@
 # croc-bleed
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/LogicIncZo/croc-bleed/actions/workflows/ci.yml/badge.svg)](https://github.com/LogicIncZo/croc-bleed/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LogicIncZo/croc-bleed)](https://github.com/LogicIncZo/croc-bleed/releases)
+[![Blood 0.0.30](https://img.shields.io/badge/Blood-0.0.30-blue)](https://github.com/anomalyco/blood)
+
 A clean-room Blood implementation of the `croc` v11.7.5 wire protocol — the end-to-end
 encrypted file transfer tool behind [getcroc.com](https://getcroc.com/).
 
